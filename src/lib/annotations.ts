@@ -1,4 +1,4 @@
-import type { Annotation, HighlightAnnotation, TextAnnotation } from "../types";
+import type { Annotation, TextAnnotation } from "../types";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -27,19 +27,21 @@ export function moveAnnotation(annotation: Annotation, dx: number, dy: number): 
     };
   }
 
+  const boxWidth = annotation.type === "text" ? annotation.boxWidth ?? 0 : annotation.width;
+  const boxHeight = annotation.type === "text" ? annotation.boxHeight ?? 0 : annotation.height;
   return {
     ...annotation,
-    x: clamp(annotation.x + dx, 0, annotation.type === "highlight" ? 1 - annotation.width : 1 - (annotation.boxWidth ?? 0)),
-    y: clamp(annotation.y + dy, 0, annotation.type === "highlight" ? 1 - annotation.height : 1 - (annotation.boxHeight ?? 0)),
+    x: clamp(annotation.x + dx, 0, 1 - boxWidth),
+    y: clamp(annotation.y + dy, 0, 1 - boxHeight),
   };
 }
 
-export function resizeHighlightAnnotation(
-  annotation: HighlightAnnotation,
+export function resizeHighlightAnnotation<T extends { x: number; y: number; width: number; height: number }>(
+  annotation: T,
   handle: HighlightResizeHandle,
   start: NormalizedPoint,
   end: NormalizedPoint,
-): HighlightAnnotation {
+): T {
   const minWidth = 0.008;
   const minHeight = 0.008;
   let { x, y, width, height } = annotation;

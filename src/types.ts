@@ -41,5 +41,14 @@ export interface PenAnnotation extends PositionedAnnotation {
   opacity?: number;
 }
 
-export type Annotation = TextAnnotation | HighlightAnnotation | PenAnnotation;
+export interface ImageAnnotation extends PositionedAnnotation {
+  type: "image";
+  dataUrl: string;
+  format: "png" | "jpeg";
+  width: number;
+  height: number;
+  layer: "front" | "back";
+}
+
+export type Annotation = TextAnnotation | HighlightAnnotation | PenAnnotation | ImageAnnotation;
 export type AnnotationMap = Record<string, Annotation[]>;

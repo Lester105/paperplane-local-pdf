@@ -3,6 +3,7 @@ import {
   ArrowRight,
   ArrowUp,
   Bold,
+  BringToFront,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -15,6 +16,7 @@ import {
   Files,
   FileText,
   Highlighter,
+  ImagePlus,
   Info,
   Italic,
   LoaderCircle,
@@ -25,6 +27,7 @@ import {
   Plus,
   Redo2,
   RotateCw,
+  SendToBack,
   ShieldCheck,
   Trash2,
   Type,
@@ -58,6 +61,7 @@ import type {
   Annotation,
   AnnotationMap,
   FontName,
+  ImageAnnotation,
   PageItem,
   PenAnnotation,
   TextAnnotation,
@@ -245,7 +249,7 @@ function Viewer({
           setRendering(false);
           return;
         }
-        const context = canvas.getContext("2d", { alpha: false });
+        const context = canvas.getContext("2d");
         if (!context) throw new Error("This browser could not create a PDF canvas.");
         const outputScale = window.devicePixelRatio || 1;
         canvas.width = Math.ceil(viewport.width * outputScale);
@@ -253,6 +257,7 @@ function Viewer({
         renderTask = pdfPage.render({
           canvasContext: context,
           viewport,
+          background: "rgba(0, 0, 0, 0)",
           transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
         });
         return renderTask.promise;
@@ -334,6 +339,10 @@ function Viewer({
   };
 
   const penAnnotations = annotations.filter((annotation) => annotation.type === "pen");
+  const isBackImage = (annotation: Annotation) => annotation.type === "image" && annotation.layer === "back";
+  const backImages = annotations.filter(isBackImage) as ImageAnnotation[];
+  // Back-layer image frames go first so they never block other annotations from being picked.
+  const orderedAnnotations = [...backImages, ...annotations.filter((annotation) => !isBackImage(annotation))];
   const overlayStyle = size ? { width: size.width, height: size.height } : undefined;
   const beginAnnotationDrag = (id: string, event: {
     pointerId: number;
@@ -373,7 +382,23 @@ function Viewer({
           <LoaderCircle size={16} className="spin" /> Rendering page…
         </div>
       )}
-      <div className="paper-shadow" style={overlayStyle}>
+      <div className={`paper-shadow${backImages.length > 0 ? " has-back-image" : ""}`} style={overlayStyle}>
+        {backImages.map((annotation) => (
+          <img
+            key={annotation.id}
+            className="image-underlay"
+            data-image-underlay-id={annotation.id}
+            src={annotation.dataUrl}
+            alt=""
+            draggable={false}
+            style={{
+              left: `${annotation.x * 100}%`,
+              top: `${annotation.y * 100}%`,
+              width: `${annotation.width * 100}%`,
+              height: `${annotation.height * 100}%`,
+            }}
+          />
+        ))}
         <canvas ref={canvasRef} className="pdf-canvas" />
         {size && (
           <div
@@ -432,7 +457,7 @@ function Viewer({
             onPointerUp={handlePointerUp}
             onPointerCancel={handlePointerUp}
           >
-            {annotations.map((annotation) => {
+            {orderedAnnotations.map((annotation) => {
               if (annotation.type === "pen") return null;
               const isSelected = selectedAnnotationId === annotation.id;
               if (annotation.type === "text") {
@@ -530,6 +555,48 @@ function Viewer({
                             onResizeStart={(point, bounds) => onTextResizeStart(annotation.id, point, position, bounds)}
                             onResize={(point) => onTextResize(annotation.id, point)}
                             onResizeEnd={() => onTextResizeEnd(annotation.id)}
+                          />
+                        ))}
+                      </>
+                    )}
+                  </div>
+                );
+              }
+              if (annotation.type === "image") {
+                return (
+                  <div
+                    key={annotation.id}
+                    className={`image-annotation${isSelected ? " selected" : ""}`}
+                    data-highlight-annotation-id={annotation.id}
+                    style={{
+                      left: `${annotation.x * 100}%`,
+                      top: `${annotation.y * 100}%`,
+                      width: `${annotation.width * 100}%`,
+                      height: `${annotation.height * 100}%`,
+                      pointerEvents: tool === "select" ? undefined : "none",
+                    }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelectAnnotation(annotation.id);
+                    }}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      beginAnnotationDrag(annotation.id, event);
+                    }}
+                  >
+                    {annotation.layer === "front" && <img src={annotation.dataUrl} alt="" draggable={false} />}
+                    {isSelected && (
+                      <>
+                        {(["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"] as const).map((position) => (
+                          <ResizeHandle
+                            key={position}
+                            shape="highlight"
+                            position={position}
+                            width={annotation.width}
+                            height={annotation.height}
+                            onResizeStart={(point) => onHighlightResizeStart(annotation.id, point, position)}
+                            onResize={(point) => onHighlightResize(annotation.id, point)}
+                            onResizeEnd={() => onHighlightResizeEnd(annotation.id)}
                           />
                         ))}
                       </>
@@ -821,6 +888,7 @@ export default function App() {
   const [thumbnailDocument, setThumbnailDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const openInputRef = useRef<HTMLInputElement>(null);
   const mergeInputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
   const stageScrollRef = useRef<HTMLDivElement>(null);
   const scrollToPageRef = useRef<string | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
@@ -839,8 +907,8 @@ export default function App() {
     pageId: string;
     handle: HighlightHandle;
     point: Point;
-    highlight: Extract<Annotation, { type: "highlight" }>;
-    latest?: Extract<Annotation, { type: "highlight" }>;
+    highlight: Extract<Annotation, { type: "highlight" | "image" }>;
+    latest?: Extract<Annotation, { type: "highlight" | "image" }>;
   } | null>(null);
   const textResizeRef = useRef<{
     id: string;
@@ -1119,6 +1187,60 @@ export default function App() {
 
   const onMergeInput = (event: ChangeEvent<HTMLInputElement>) => void mergeFile(event.target.files?.[0]);
 
+  const addImage = useCallback(async (file?: File) => {
+    if (!file || !currentPage) return;
+    setError("");
+    try {
+      const format = file.type === "image/png" ? "png" : file.type === "image/jpeg" ? "jpeg" : null;
+      if (!format) throw new Error("Choose a PNG or JPEG image.");
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Could not read this image."));
+        reader.readAsDataURL(file);
+      });
+      const natural = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => reject(new Error("Could not read this image."));
+        image.src = dataUrl;
+      });
+      const pageCanvas = window.document.querySelector<HTMLElement>(`#page-${currentPage.id} .paper-shadow`);
+      const pageRatio = pageCanvas && pageCanvas.clientHeight > 0 ? pageCanvas.clientWidth / pageCanvas.clientHeight : 0.77;
+      // Fit the picture inside 40% of the page width/height while keeping its aspect ratio.
+      const imageRatio = natural.width / natural.height;
+      let width = 0.4;
+      let height = (0.4 * pageRatio) / imageRatio;
+      if (height > 0.4) {
+        height = 0.4;
+        width = (0.4 * imageRatio) / pageRatio;
+      }
+      const annotation: ImageAnnotation = {
+        id: crypto.randomUUID(),
+        type: "image",
+        x: (1 - width) / 2,
+        y: (1 - height) / 2,
+        width,
+        height,
+        dataUrl,
+        format,
+        layer: "front",
+      };
+      recordUndo();
+      updateCurrentAnnotations((existing) => [...existing, annotation], currentPage.id);
+      setSelectedAnnotationId(annotation.id);
+      setTool("select");
+      setInspectorOpen(true);
+      setRightPanel("properties");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not add this image.");
+    } finally {
+      if (imageInputRef.current) imageInputRef.current.value = "";
+    }
+  }, [currentPage]);
+
+  const onImageInput = (event: ChangeEvent<HTMLInputElement>) => void addImage(event.target.files?.[0]);
+
   const downloadPdf = useCallback(async (currentPageOnly = false) => {
     if (!sourceBytes || !currentPage) return;
     setError("");
@@ -1233,9 +1355,9 @@ export default function App() {
   const startHighlightResize = (id: string, point: Point, handle: HighlightHandle, pageId = currentPage?.id) => {
     if (!pageId) return;
     const highlight = (annotations[pageId] ?? []).find(
-      (annotation) => annotation.id === id && annotation.type === "highlight",
+      (annotation) => annotation.id === id && (annotation.type === "highlight" || annotation.type === "image"),
     );
-    if (!highlight || highlight.type !== "highlight") return;
+    if (!highlight || (highlight.type !== "highlight" && highlight.type !== "image")) return;
     recordUndo();
     highlightResizeRef.current = {
       id,
@@ -1252,13 +1374,14 @@ export default function App() {
     const resized = resizeHighlightAnnotation(initial.highlight, initial.handle, initial.point, point);
     // Preview directly on the DOM; the final box is committed to state once when the drag ends.
     initial.latest = resized;
-    const element = window.document.querySelector<HTMLElement>(`[data-highlight-annotation-id="${id}"]`);
-    if (element) {
-      element.style.left = `${resized.x * 100}%`;
-      element.style.top = `${resized.y * 100}%`;
-      element.style.width = `${resized.width * 100}%`;
-      element.style.height = `${resized.height * 100}%`;
-    }
+    window.document
+      .querySelectorAll<HTMLElement>(`[data-highlight-annotation-id="${id}"], [data-image-underlay-id="${id}"]`)
+      .forEach((element) => {
+        element.style.left = `${resized.x * 100}%`;
+        element.style.top = `${resized.y * 100}%`;
+        element.style.width = `${resized.width * 100}%`;
+        element.style.height = `${resized.height * 100}%`;
+      });
   };
 
   const finishHighlightResize = (id: string) => {
@@ -1432,13 +1555,14 @@ export default function App() {
     }
     // Preview directly on the DOM so dragging does not re-render the whole app on every move.
     // The final position is committed to state once, when the drag ends.
-    const element = window.document.querySelector<HTMLElement>(
-      `[data-text-annotation-id="${id}"], [data-highlight-annotation-id="${id}"]`,
-    );
-    if (element) {
-      element.style.left = `${moved.x * 100}%`;
-      element.style.top = `${moved.y * 100}%`;
-    }
+    window.document
+      .querySelectorAll<HTMLElement>(
+        `[data-text-annotation-id="${id}"], [data-highlight-annotation-id="${id}"], [data-image-underlay-id="${id}"]`,
+      )
+      .forEach((element) => {
+        element.style.left = `${moved.x * 100}%`;
+        element.style.top = `${moved.y * 100}%`;
+      });
   };
 
   const finishAnnotationDrag = (id: string) => {
@@ -1638,6 +1762,9 @@ export default function App() {
                   <button className={`tool-button${tool === "draw" ? " active" : ""}`} onClick={() => { setMovingTextId(null); setTool("draw"); }} title="Draw">
                     <PenLine size={16} /><span>Draw</span>
                   </button>
+                  <button className="tool-button" onClick={() => { setMovingTextId(null); imageInputRef.current?.click(); }} title="Add picture">
+                    <ImagePlus size={16} /><span>Picture</span>
+                  </button>
                 </div>
                 <div className="toolbar-right">
                   <button className="icon-button mobile-inspector-toggle" onClick={() => setInspectorOpen(true)} aria-label="Open edit panel" title="Open edit panel"><PanelRight size={16} /></button>
@@ -1759,6 +1886,17 @@ export default function App() {
                       <input id="highlight-opacity" aria-label="Highlight opacity" type="range" min="10" max="100" step="1" value={Math.round((selectedAnnotation.opacity ?? 0.35) * 100)} onChange={(event) => updateAnnotation(selectedAnnotation.id, { opacity: Number(event.target.value) / 100 })} />
                       <button className="delete-markup" title="Delete selected highlight (Delete)" onClick={deleteSelectedAnnotation}><Trash2 size={15} /> Delete highlight <kbd>Delete</kbd></button>
                     </div>
+                  ) : selectedAnnotation?.type === "image" ? (
+                    <div className="property-section">
+                      <p className="selected-markup-info"><ImagePlus size={16} /> Picture</p>
+                      <p className="resize-hint">Drag the picture to move it, or drag any edge or corner handle to resize.</p>
+                      <div className="field-label">Position</div>
+                      <div className="layer-buttons" role="group" aria-label="Picture position relative to text">
+                        <button type="button" className={selectedAnnotation.layer === "front" ? "active" : ""} aria-pressed={selectedAnnotation.layer === "front"} onClick={() => updateAnnotation(selectedAnnotation.id, { layer: "front" })}><BringToFront size={15} /> In front of text</button>
+                        <button type="button" className={selectedAnnotation.layer === "back" ? "active" : ""} aria-pressed={selectedAnnotation.layer === "back"} onClick={() => updateAnnotation(selectedAnnotation.id, { layer: "back" })}><SendToBack size={15} /> Behind text</button>
+                      </div>
+                      <button className="delete-markup" title="Delete selected picture (Delete)" onClick={deleteSelectedAnnotation}><Trash2 size={15} /> Delete picture <kbd>Delete</kbd></button>
+                    </div>
                   ) : selectedAnnotation?.type === "pen" ? (
                     <div className="property-section">
                       <p className="selected-markup-info"><PenLine size={16} /> Freehand drawing</p>
@@ -1819,6 +1957,7 @@ export default function App() {
 
       <input ref={openInputRef} className="visually-hidden" type="file" accept=".pdf,application/pdf" onChange={onOpenInput} />
       <input ref={mergeInputRef} className="visually-hidden" type="file" accept=".pdf,application/pdf" onChange={onMergeInput} />
+      <input ref={imageInputRef} className="visually-hidden" type="file" accept="image/png,image/jpeg" onChange={onImageInput} />
     </div>
   );
 }

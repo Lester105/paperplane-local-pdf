@@ -1,7 +1,7 @@
 import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { Annotation, AnnotationMap, FontName, PageItem } from "../types";
+import type { Annotation, AnnotationMap, FontName, ImageAnnotation, PageItem } from "../types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -76,9 +76,51 @@ function toPdfPoint(
   return { x: pdfX, y: pdfY };
 }
 
+type OutputPage = ReturnType<PDFDocument["getPages"]>[number];
+
+function dataUrlToBytes(dataUrl: string): Uint8Array {
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+}
+
+async function drawImageAnnotation(
+  annotation: ImageAnnotation,
+  page: OutputPage,
+  viewport: pdfjs.PageViewport,
+  pdfDocument: PDFDocument,
+  backIndex?: number,
+): Promise<void> {
+  const bytes = dataUrlToBytes(annotation.dataUrl);
+  const image = annotation.format === "png" ? await pdfDocument.embedPng(bytes) : await pdfDocument.embedJpg(bytes);
+  const left = annotation.x * viewport.width;
+  const top = annotation.y * viewport.height;
+  const right = left + annotation.width * viewport.width;
+  const bottom = top + annotation.height * viewport.height;
+  // Use the on-screen bottom-left corner as origin so the image stays upright on rotated pages.
+  const origin = toPdfPoint(viewport, left, bottom);
+  const bottomRight = toPdfPoint(viewport, right, bottom);
+  const topLeft = toPdfPoint(viewport, left, top);
+  page.drawImage(image, {
+    x: origin.x,
+    y: origin.y,
+    width: Math.hypot(bottomRight.x - origin.x, bottomRight.y - origin.y),
+    height: Math.hypot(topLeft.x - origin.x, topLeft.y - origin.y),
+    rotate: degrees((Math.atan2(bottomRight.y - origin.y, bottomRight.x - origin.x) * 180) / Math.PI),
+  });
+  if (backIndex === undefined) return;
+  // drawImage appends its content stream; move it beneath the page content so it sits behind the text.
+  const contents = page.node.normalizedEntries().Contents;
+  if (!contents) return;
+  const last = contents.get(contents.size() - 1);
+  contents.remove(contents.size() - 1);
+  contents.insert(backIndex, last);
+  // Stop pdf-lib from appending later drawing operations to the stream we just moved.
+  (page as unknown as { contentStream?: unknown }).contentStream = undefined;
+}
+
 async function applyAnnotation(
-  annotation: Annotation,
-  page: ReturnType<PDFDocument["getPages"]>[number],
+  annotation: Exclude<Annotation, ImageAnnotation>,
+  page: OutputPage,
   viewport: pdfjs.PageViewport,
   fontCache: Partial<Record<string, PDFFont>>,
   pdfDocument: PDFDocument,
@@ -170,8 +212,20 @@ export async function exportPdf(
       const rotation = ((pageProxy.rotate + modelPage.rotation) % 360 + 360) % 360;
       outputPage.setRotation(degrees(rotation));
       const viewport = pageProxy.getViewport({ scale: 1, rotation });
-      for (const annotation of annotations[modelPage.id] ?? []) {
-        await applyAnnotation(annotation, outputPage, viewport, fontCache, output);
+      const pageAnnotations = annotations[modelPage.id] ?? [];
+      let backCount = 0;
+      for (const annotation of pageAnnotations) {
+        if (annotation.type === "image" && annotation.layer === "back") {
+          await drawImageAnnotation(annotation, outputPage, viewport, output, backCount);
+          backCount += 1;
+        }
+      }
+      for (const annotation of pageAnnotations) {
+        if (annotation.type === "image") {
+          if (annotation.layer === "front") await drawImageAnnotation(annotation, outputPage, viewport, output);
+        } else {
+          await applyAnnotation(annotation, outputPage, viewport, fontCache, output);
+        }
       }
     }
     return await output.save();

@@ -1,4 +1,17 @@
-import { degrees, PDFDocument, rgb, StandardFonts, type PDFFont } from "pdf-lib";
+import {
+  clip,
+  closePath,
+  degrees,
+  endPath,
+  lineTo,
+  moveTo,
+  PDFDocument,
+  popGraphicsState,
+  pushGraphicsState,
+  rgb,
+  StandardFonts,
+  type PDFFont,
+} from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { Annotation, AnnotationMap, FontName, ImageAnnotation, PageItem } from "../types";
@@ -92,14 +105,39 @@ async function drawImageAnnotation(
 ): Promise<void> {
   const bytes = dataUrlToBytes(annotation.dataUrl);
   const image = annotation.format === "png" ? await pdfDocument.embedPng(bytes) : await pdfDocument.embedJpg(bytes);
-  const left = annotation.x * viewport.width;
-  const top = annotation.y * viewport.height;
-  const right = left + annotation.width * viewport.width;
-  const bottom = top + annotation.height * viewport.height;
+  const crop = annotation.crop ?? { left: 0, top: 0, right: 0, bottom: 0 };
+  // The visible frame (after cropping) and the uncropped picture that sits behind it.
+  const frameLeft = annotation.x * viewport.width;
+  const frameTop = annotation.y * viewport.height;
+  const frameRight = frameLeft + annotation.width * viewport.width;
+  const frameBottom = frameTop + annotation.height * viewport.height;
+  const fullWidth = (annotation.width * viewport.width) / (1 - crop.left - crop.right);
+  const fullHeight = (annotation.height * viewport.height) / (1 - crop.top - crop.bottom);
+  const left = frameLeft - crop.left * fullWidth;
+  const top = frameTop - crop.top * fullHeight;
   // Use the on-screen bottom-left corner as origin so the image stays upright on rotated pages.
-  const origin = toPdfPoint(viewport, left, bottom);
-  const bottomRight = toPdfPoint(viewport, right, bottom);
+  const origin = toPdfPoint(viewport, left, top + fullHeight);
+  const bottomRight = toPdfPoint(viewport, left + fullWidth, top + fullHeight);
   const topLeft = toPdfPoint(viewport, left, top);
+  const cropped = crop.left > 0 || crop.top > 0 || crop.right > 0 || crop.bottom > 0;
+  if (cropped) {
+    const corners = [
+      toPdfPoint(viewport, frameLeft, frameTop),
+      toPdfPoint(viewport, frameRight, frameTop),
+      toPdfPoint(viewport, frameRight, frameBottom),
+      toPdfPoint(viewport, frameLeft, frameBottom),
+    ];
+    page.pushOperators(
+      pushGraphicsState(),
+      moveTo(corners[0].x, corners[0].y),
+      lineTo(corners[1].x, corners[1].y),
+      lineTo(corners[2].x, corners[2].y),
+      lineTo(corners[3].x, corners[3].y),
+      closePath(),
+      clip(),
+      endPath(),
+    );
+  }
   page.drawImage(image, {
     x: origin.x,
     y: origin.y,
@@ -107,6 +145,7 @@ async function drawImageAnnotation(
     height: Math.hypot(topLeft.x - origin.x, topLeft.y - origin.y),
     rotate: degrees((Math.atan2(bottomRight.y - origin.y, bottomRight.x - origin.x) * 180) / Math.PI),
   });
+  if (cropped) page.pushOperators(popGraphicsState());
   if (backIndex === undefined) return;
   // drawImage appends its content stream; move it beneath the page content so it sits behind the text.
   const contents = page.node.normalizedEntries().Contents;

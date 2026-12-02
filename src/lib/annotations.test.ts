@@ -4,9 +4,10 @@ import {
   isAnnotationDrag,
   moveAnnotation,
   resizeHighlightAnnotation,
+  resizeImageAnnotation,
   resizeTextAnnotation,
 } from "./annotations";
-import type { Annotation, HighlightAnnotation, TextAnnotation } from "../types";
+import type { Annotation, HighlightAnnotation, ImageAnnotation, TextAnnotation } from "../types";
 
 describe("moveAnnotation", () => {
   it("distinguishes plain click jitter from an intentional box drag", () => {
@@ -204,5 +205,56 @@ describe("moveAnnotation", () => {
     );
 
     expect(resized.boxWidth).toBeCloseTo(0.3005, 5);
+  });
+});
+
+describe("resizeImageAnnotation", () => {
+  const image: ImageAnnotation = {
+    id: "i", type: "image", x: 0.2, y: 0.2, width: 0.4, height: 0.2,
+    dataUrl: "", format: "png", layer: "front",
+  };
+
+  it("crops from an edge handle without changing the other edges", () => {
+    const cropped = resizeImageAnnotation(image, "right", { x: 0.6, y: 0.3 }, { x: 0.5, y: 0.3 });
+    expect(cropped.x).toBeCloseTo(0.2);
+    expect(cropped.width).toBeCloseTo(0.3);
+    expect(cropped.height).toBeCloseTo(0.2);
+    expect(cropped.crop?.right).toBeCloseTo(0.25);
+    expect(cropped.crop?.left).toBe(0);
+  });
+
+  it("keeps the picture pixels fixed when cropping the left edge", () => {
+    const cropped = resizeImageAnnotation(image, "left", { x: 0.2, y: 0.3 }, { x: 0.3, y: 0.3 });
+    expect(cropped.x).toBeCloseTo(0.3);
+    expect(cropped.width).toBeCloseTo(0.3);
+    expect(cropped.crop?.left).toBeCloseTo(0.25);
+  });
+
+  it("restores hidden area when an edge is dragged back out, never past the original picture", () => {
+    const cropped = resizeImageAnnotation(image, "right", { x: 0.6, y: 0.3 }, { x: 0.5, y: 0.3 });
+    const restored = resizeImageAnnotation(cropped, "right", { x: 0.5, y: 0.3 }, { x: 0.95, y: 0.3 });
+    expect(restored.width).toBeCloseTo(0.4);
+    expect(restored.crop?.right).toBeCloseTo(0);
+  });
+
+  it("scales proportionally from a corner handle around the opposite corner", () => {
+    const resized = resizeImageAnnotation(image, "bottom-right", { x: 0.6, y: 0.4 }, { x: 0.8, y: 0.4 });
+    expect(resized.x).toBeCloseTo(0.2);
+    expect(resized.y).toBeCloseTo(0.2);
+    expect(resized.width / resized.height).toBeCloseTo(2);
+    expect(resized.width).toBeCloseTo(0.6);
+  });
+
+  it("keeps a top-left corner resize anchored to the bottom-right corner and inside the page", () => {
+    const resized = resizeImageAnnotation(image, "top-left", { x: 0.2, y: 0.2 }, { x: -1, y: -1 });
+    expect(resized.x + resized.width).toBeCloseTo(0.6);
+    expect(resized.y + resized.height).toBeCloseTo(0.4);
+    expect(resized.x).toBeGreaterThanOrEqual(0);
+    expect(resized.y).toBeGreaterThanOrEqual(0);
+  });
+
+  it("does not let a crop collapse the picture", () => {
+    const cropped = resizeImageAnnotation(image, "right", { x: 0.6, y: 0.3 }, { x: -1, y: 0.3 });
+    expect(cropped.width).toBeGreaterThan(0);
   });
 });

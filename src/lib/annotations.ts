@@ -1,4 +1,4 @@
-import type { Annotation, TextAnnotation } from "../types";
+import type { Annotation, ImageAnnotation, ImageCrop, TextAnnotation } from "../types";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -67,6 +67,74 @@ export function resizeHighlightAnnotation<T extends { x: number; y: number; widt
   }
 
   return { ...annotation, x, y, width, height };
+}
+
+export const NO_CROP: ImageCrop = { left: 0, top: 0, right: 0, bottom: 0 };
+const MIN_IMAGE_FRAME = 0.02;
+const MIN_VISIBLE_FRACTION = 0.05;
+
+/**
+ * Image handles: the four edge handles crop the picture (the frame moves, the pixels stay put),
+ * the four corner handles resize the whole frame proportionally around the opposite corner.
+ */
+export function resizeImageAnnotation(
+  annotation: ImageAnnotation,
+  handle: HighlightResizeHandle,
+  start: NormalizedPoint,
+  end: NormalizedPoint,
+): ImageAnnotation {
+  const crop = annotation.crop ?? NO_CROP;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  let { x, y, width, height } = annotation;
+
+  if (handle.includes("-")) {
+    const movesLeft = handle.includes("left");
+    const movesTop = handle.includes("top");
+    const sx = movesLeft ? -dx : dx;
+    const sy = movesTop ? -dy : dy;
+    const relative = Math.abs(sx / width) >= Math.abs(sy / height) ? sx / width : sy / height;
+    const availableWidth = movesLeft ? x + width : 1 - x;
+    const availableHeight = movesTop ? y + height : 1 - y;
+    const scale = clamp(
+      1 + relative,
+      Math.max(MIN_IMAGE_FRAME / width, MIN_IMAGE_FRAME / height),
+      Math.min(availableWidth / width, availableHeight / height),
+    );
+    const nextWidth = width * scale;
+    const nextHeight = height * scale;
+    if (movesLeft) x = x + width - nextWidth;
+    if (movesTop) y = y + height - nextHeight;
+    return { ...annotation, x, y, width: nextWidth, height: nextHeight };
+  }
+
+  const fullWidth = width / (1 - crop.left - crop.right);
+  const fullHeight = height / (1 - crop.top - crop.bottom);
+  const next = { ...crop };
+  const right = x + width;
+  const bottom = y + height;
+
+  if (handle === "left") {
+    const edge = clamp(x + dx, Math.max(0, x - crop.left * fullWidth), right - MIN_VISIBLE_FRACTION * fullWidth);
+    next.left = Math.max(0, crop.left + (edge - x) / fullWidth);
+    x = edge;
+    width = right - edge;
+  } else if (handle === "right") {
+    const edge = clamp(right + dx, x + MIN_VISIBLE_FRACTION * fullWidth, Math.min(1, right + crop.right * fullWidth));
+    next.right = Math.max(0, crop.right - (edge - right) / fullWidth);
+    width = edge - x;
+  } else if (handle === "top") {
+    const edge = clamp(y + dy, Math.max(0, y - crop.top * fullHeight), bottom - MIN_VISIBLE_FRACTION * fullHeight);
+    next.top = Math.max(0, crop.top + (edge - y) / fullHeight);
+    y = edge;
+    height = bottom - edge;
+  } else {
+    const edge = clamp(bottom + dy, y + MIN_VISIBLE_FRACTION * fullHeight, Math.min(1, bottom + crop.bottom * fullHeight));
+    next.bottom = Math.max(0, crop.bottom - (edge - bottom) / fullHeight);
+    height = edge - y;
+  }
+
+  return { ...annotation, x, y, width, height, crop: next };
 }
 
 export function resizeTextAnnotation(

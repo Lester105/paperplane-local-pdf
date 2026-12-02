@@ -11,6 +11,8 @@ interface PositionedAnnotation {
   id: string;
   x: number;
   y: number;
+  /** When true the frame (position and size) cannot be moved or resized. */
+  locked?: boolean;
 }
 
 export interface TextAnnotation extends PositionedAnnotation {
@@ -41,13 +43,23 @@ export interface PenAnnotation extends PositionedAnnotation {
   opacity?: number;
 }
 
+/** Fractions (0-1) of the original picture hidden on each side. */
+export interface ImageCrop {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface ImageAnnotation extends PositionedAnnotation {
   type: "image";
   dataUrl: string;
   format: "png" | "jpeg";
+  /** Size of the visible frame (after cropping), as a fraction of the page. */
   width: number;
   height: number;
   layer: "front" | "back";
+  crop?: ImageCrop;
 }
 
 export type Annotation = TextAnnotation | HighlightAnnotation | PenAnnotation | ImageAnnotation;

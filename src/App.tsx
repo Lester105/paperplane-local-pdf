@@ -6,6 +6,7 @@ import {
   BringToFront,
   Check,
   ChevronDown,
+  Crop,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -19,6 +20,8 @@ import {
   ImagePlus,
   Info,
   Italic,
+  Lock,
+  LockOpen,
   LoaderCircle,
   MousePointer2,
   MoveUpRight,
@@ -52,7 +55,9 @@ import {
   moveAnnotation,
   isAnnotationDrag,
   constrainTextDragDelta,
+  NO_CROP,
   resizeHighlightAnnotation,
+  resizeImageAnnotation,
   resizeTextAnnotation,
   type HighlightResizeHandle,
 } from "./lib/annotations";
@@ -61,7 +66,9 @@ import type {
   Annotation,
   AnnotationMap,
   FontName,
+  HighlightAnnotation,
   ImageAnnotation,
+  ImageCrop,
   PageItem,
   PenAnnotation,
   TextAnnotation,
@@ -72,6 +79,34 @@ type RenderedSize = { width: number; height: number };
 type ResizeBounds = { width: number; height: number };
 type Point = { x: number; y: number };
 type HighlightHandle = HighlightResizeHandle;
+
+// Position the uncropped picture inside its visible frame so only the un-cropped part shows.
+function cropImageStyle(crop: ImageCrop = NO_CROP) {
+  const visibleWidth = 1 - crop.left - crop.right;
+  const visibleHeight = 1 - crop.top - crop.bottom;
+  return {
+    left: `${-(crop.left / visibleWidth) * 100}%`,
+    top: `${-(crop.top / visibleHeight) * 100}%`,
+    width: `${100 / visibleWidth}%`,
+    height: `${100 / visibleHeight}%`,
+  };
+}
+
+// Direct DOM update used while dragging so the app does not re-render on every pointer move.
+function applyFrameGeometry(element: HTMLElement, annotation: HighlightAnnotation | ImageAnnotation) {
+  element.style.left = `${annotation.x * 100}%`;
+  element.style.top = `${annotation.y * 100}%`;
+  element.style.width = `${annotation.width * 100}%`;
+  element.style.height = `${annotation.height * 100}%`;
+  if (annotation.type !== "image") return;
+  const picture = element.querySelector("img");
+  if (!picture) return;
+  const style = cropImageStyle(annotation.crop);
+  picture.style.left = style.left;
+  picture.style.top = style.top;
+  picture.style.width = style.width;
+  picture.style.height = style.height;
+}
 type EditSnapshot = {
   pages: PageItem[];
   annotations: AnnotationMap;
@@ -199,7 +234,14 @@ function Viewer({
   const [inRange, setInRange] = useState(false);
   const [penPreview, setPenPreview] = useState<Point[] | null>(null);
   const highlightDrag = useRef<{ id: string; start: Point } | null>(null);
-  const annotationDrag = useRef<{ id: string; start: Point; moved: boolean } | null>(null);
+  const annotationDrag = useRef<{
+    id: string;
+    start: Point;
+    moved: boolean;
+    rect: DOMRect;
+    frame: number | null;
+    pending: { point: Point; shiftKey: boolean } | null;
+  } | null>(null);
   const suppressTextClickRef = useRef<{ id: string; timer: number } | null>(null);
 
   useEffect(() => {
@@ -303,14 +345,26 @@ function Viewer({
       return;
     }
     if (annotationDrag.current) {
-      const current = getPoint(event);
-      const bounds = event.currentTarget.getBoundingClientRect();
-      const dx = (current.x - annotationDrag.current.start.x) * bounds.width;
-      const dy = (current.y - annotationDrag.current.start.y) * bounds.height;
-      if (!annotationDrag.current.moved && isAnnotationDrag(dx, dy)) {
-        annotationDrag.current.moved = true;
+      const drag = annotationDrag.current;
+      // Use the rect cached when the drag began; reading it on every move forces a layout.
+      const { rect } = drag;
+      const current = {
+        x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+        y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+      };
+      const dx = (current.x - drag.start.x) * rect.width;
+      const dy = (current.y - drag.start.y) * rect.height;
+      if (!drag.moved && isAnnotationDrag(dx, dy)) drag.moved = true;
+      // Pointer events can fire faster than the screen refreshes; apply at most one move per frame.
+      drag.pending = { point: current, shiftKey: event.shiftKey };
+      if (drag.frame === null) {
+        drag.frame = requestAnimationFrame(() => {
+          drag.frame = null;
+          const pending = drag.pending;
+          drag.pending = null;
+          if (pending && annotationDrag.current === drag) onAnnotationDrag(drag.id, pending.point, pending.shiftKey);
+        });
       }
-      onAnnotationDrag(annotationDrag.current.id, current, event.shiftKey);
       return;
     }
     if (!penPreview) return;
@@ -324,7 +378,18 @@ function Viewer({
       onHighlightEnd();
       return;
     }
-    if (annotationDrag.current) onAnnotationDragEnd(annotationDrag.current.id);
+    if (annotationDrag.current) {
+      const drag = annotationDrag.current;
+      if (drag.frame !== null) {
+        cancelAnimationFrame(drag.frame);
+        drag.frame = null;
+      }
+      if (drag.pending) {
+        onAnnotationDrag(drag.id, drag.pending.point, drag.pending.shiftKey);
+        drag.pending = null;
+      }
+      onAnnotationDragEnd(drag.id);
+    }
     if (annotationDrag.current?.moved) {
       const id = annotationDrag.current.id;
       if (suppressTextClickRef.current) window.clearTimeout(suppressTextClickRef.current.timer);
@@ -357,13 +422,18 @@ function Viewer({
     if (tool !== "select") return;
     const layer = event.currentTarget.closest(".annotation-layer") as HTMLDivElement | null;
     if (!layer) return;
+    // A fixed frame can still be selected, but never moved.
+    if (annotations.find((item) => item.id === id)?.locked) {
+      onSelectAnnotation(id);
+      return;
+    }
     layer.setPointerCapture(event.pointerId);
     const rect = layer.getBoundingClientRect();
     const point = {
       x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
       y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
     };
-    annotationDrag.current = { id, start: point, moved: false };
+    annotationDrag.current = { id, start: point, moved: false, rect, frame: null, pending: null };
     onSelectAnnotation(id);
     onAnnotationDragStart(id, point);
   };
@@ -384,20 +454,19 @@ function Viewer({
       )}
       <div className={`paper-shadow${backImages.length > 0 ? " has-back-image" : ""}`} style={overlayStyle}>
         {backImages.map((annotation) => (
-          <img
+          <div
             key={annotation.id}
             className="image-underlay"
             data-image-underlay-id={annotation.id}
-            src={annotation.dataUrl}
-            alt=""
-            draggable={false}
             style={{
               left: `${annotation.x * 100}%`,
               top: `${annotation.y * 100}%`,
               width: `${annotation.width * 100}%`,
               height: `${annotation.height * 100}%`,
             }}
-          />
+          >
+            <img src={annotation.dataUrl} alt="" draggable={false} style={cropImageStyle(annotation.crop)} />
+          </div>
         ))}
         <canvas ref={canvasRef} className="pdf-canvas" />
         {size && (
@@ -469,7 +538,7 @@ function Viewer({
                 return (
                   <div
                     key={annotation.id}
-                    className={`text-annotation${isSelected ? " selected" : ""}${movingTextId === annotation.id ? " move-active" : ""}`}
+                    className={`text-annotation${isSelected ? " selected" : ""}${annotation.locked ? " locked" : ""}${movingTextId === annotation.id ? " move-active" : ""}`}
                     data-text-annotation-id={annotation.id}
                     style={{
                       left: `${annotation.x * 100}%`,
@@ -543,7 +612,7 @@ function Viewer({
                         {annotation.text || "Text"}
                       </span>
                     )}
-                    {isSelected && tool === "select" && (
+                    {isSelected && tool === "select" && !annotation.locked && (
                       <>
                         {(["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"] as const).map((position) => (
                           <ResizeHandle
@@ -566,7 +635,7 @@ function Viewer({
                 return (
                   <div
                     key={annotation.id}
-                    className={`image-annotation${isSelected ? " selected" : ""}`}
+                    className={`image-annotation${isSelected ? " selected" : ""}${annotation.locked ? " locked" : ""}`}
                     data-highlight-annotation-id={annotation.id}
                     style={{
                       left: `${annotation.x * 100}%`,
@@ -584,13 +653,17 @@ function Viewer({
                       beginAnnotationDrag(annotation.id, event);
                     }}
                   >
-                    {annotation.layer === "front" && <img src={annotation.dataUrl} alt="" draggable={false} />}
-                    {isSelected && (
+                    {annotation.layer === "front" && (
+                      <span className="image-clip">
+                        <img src={annotation.dataUrl} alt="" draggable={false} style={cropImageStyle(annotation.crop)} />
+                      </span>
+                    )}
+                    {isSelected && !annotation.locked && (
                       <>
                         {(["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"] as const).map((position) => (
                           <ResizeHandle
                             key={position}
-                            shape="highlight"
+                            shape="image"
                             position={position}
                             width={annotation.width}
                             height={annotation.height}
@@ -607,7 +680,7 @@ function Viewer({
               return (
                 <div
                   key={annotation.id}
-                  className={`highlight-annotation${isSelected ? " selected" : ""}`}
+                  className={`highlight-annotation${isSelected ? " selected" : ""}${annotation.locked ? " locked" : ""}`}
                   data-highlight-annotation-id={annotation.id}
                   style={{
                     left: `${annotation.x * 100}%`,
@@ -625,7 +698,7 @@ function Viewer({
                     beginAnnotationDrag(annotation.id, event);
                   }}
                 >
-                  {isSelected && (
+                  {isSelected && !annotation.locked && (
                     <>
                       {(["left", "right", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"] as const).map((position) => (
                         <ResizeHandle
@@ -694,6 +767,27 @@ function Viewer({
   );
 }
 
+function FixFrameButton({
+  annotation,
+  onToggle,
+}: {
+  annotation: { locked?: boolean };
+  onToggle: (locked: boolean) => void;
+}) {
+  const locked = Boolean(annotation.locked);
+  return (
+    <button
+      type="button"
+      className={`fix-frame-button${locked ? " active" : ""}`}
+      aria-pressed={locked}
+      title={locked ? "Unlock the frame so it can be moved and resized" : "Lock the frame so it cannot be moved or resized"}
+      onClick={() => onToggle(!locked)}
+    >
+      {locked ? <Lock size={15} /> : <LockOpen size={15} />} {locked ? "Frame fixed - click to unlock" : "Fix frame"}
+    </button>
+  );
+}
+
 function ResizeHandle({
   shape,
   position,
@@ -703,7 +797,7 @@ function ResizeHandle({
   onResize,
   onResizeEnd,
 }: {
-  shape: "highlight" | "text";
+  shape: "highlight" | "text" | "image";
   position: HighlightHandle;
   width?: number;
   height?: number;
@@ -750,7 +844,7 @@ function ResizeHandle({
       className={`annotation-resize-handle ${shape}-resize-handle handle-${position}`}
       role="slider"
       tabIndex={0}
-      aria-label={`Resize ${shape} ${position}`}
+      aria-label={`${shape === "image" && !position.includes("-") ? "Crop" : "Resize"} ${shape} ${position}`}
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round((position.includes("left") || position.includes("right") ? width ?? 0 : height ?? 0) * 100)}
@@ -1067,6 +1161,7 @@ export default function App() {
       } else if (key.startsWith("arrow") && !event.ctrlKey && !event.metaKey && !event.altKey
         && selectedAnnotation && currentPage) {
         event.preventDefault();
+        if (selectedAnnotation.locked) return;
         const step = event.shiftKey ? 0.02 : 0.004;
         const dx = key === "arrowleft" ? -step : key === "arrowright" ? step : 0;
         const dy = key === "arrowup" ? -step : key === "arrowdown" ? step : 0;
@@ -1371,17 +1466,14 @@ export default function App() {
   const resizeHighlight = (id: string, point: Point) => {
     const initial = highlightResizeRef.current;
     if (!initial || initial.id !== id) return;
-    const resized = resizeHighlightAnnotation(initial.highlight, initial.handle, initial.point, point);
+    const resized = initial.highlight.type === "image"
+      ? resizeImageAnnotation(initial.highlight, initial.handle, initial.point, point)
+      : resizeHighlightAnnotation(initial.highlight, initial.handle, initial.point, point);
     // Preview directly on the DOM; the final box is committed to state once when the drag ends.
     initial.latest = resized;
     window.document
       .querySelectorAll<HTMLElement>(`[data-highlight-annotation-id="${id}"], [data-image-underlay-id="${id}"]`)
-      .forEach((element) => {
-        element.style.left = `${resized.x * 100}%`;
-        element.style.top = `${resized.y * 100}%`;
-        element.style.width = `${resized.width * 100}%`;
-        element.style.height = `${resized.height * 100}%`;
-      });
+      .forEach((element) => applyFrameGeometry(element, resized));
   };
 
   const finishHighlightResize = (id: string) => {
@@ -1395,6 +1487,7 @@ export default function App() {
       y: resized.y,
       width: resized.width,
       height: resized.height,
+      ...(resized.type === "image" ? { crop: resized.crop } : {}),
     }, false, initial.pageId);
   };
 
@@ -1572,6 +1665,17 @@ export default function App() {
     const moved = drag.latest;
     if (!moved || moved.type === "pen") return;
     updateCurrentAnnotations((existing) => existing.map((item) => item.id === id ? moved : item), drag.pageId);
+  };
+
+  // Restore the full picture; the frame grows back to the uncropped size, kept inside the page.
+  const resetImageCrop = (image: ImageAnnotation) => {
+    const crop = image.crop;
+    if (!crop) return;
+    const fullWidth = image.width / (1 - crop.left - crop.right);
+    const fullHeight = image.height / (1 - crop.top - crop.bottom);
+    const x = Math.max(0, Math.min(1 - fullWidth, image.x - crop.left * fullWidth));
+    const y = Math.max(0, Math.min(1 - fullHeight, image.y - crop.top * fullHeight));
+    updateAnnotation(image.id, { x, y, width: fullWidth, height: fullHeight, crop: undefined });
   };
 
   const deleteSelectedAnnotation = () => {
@@ -1875,26 +1979,32 @@ export default function App() {
                       <div className="field-row"><label className="field-label" htmlFor="font-size-number">Size</label><FontSizeField value={selectedAnnotation.fontSize} onChange={(fontSize) => updateAnnotation(selectedAnnotation.id, { fontSize })} /></div>
                       <input id="font-size" type="range" min="8" max="48" step="1" value={selectedAnnotation.fontSize} onChange={(event) => updateAnnotation(selectedAnnotation.id, { fontSize: Number(event.target.value) })} />
                       <ColorPicker value={selectedAnnotation.color} onChange={(color) => updateAnnotation(selectedAnnotation.id, { color })} />
+                      <FixFrameButton annotation={selectedAnnotation} onToggle={(locked) => updateAnnotation(selectedAnnotation.id, { locked })} />
                       <button className="delete-markup" onClick={deleteSelectedAnnotation}><Trash2 size={15} /> Remove text</button>
                     </div>
                   ) : selectedAnnotation?.type === "highlight" ? (
                     <div className="property-section">
                       <p className="selected-markup-info"><Highlighter size={16} /> Highlight</p>
-                      <p className="resize-hint">Click and drag on the page, or drag any edge or corner handle to resize.</p>
+                      <p className="resize-hint">Click and drag on the page, or drag any edge or corner handle to resize. Use Fix frame to lock it in place.</p>
                       <ColorPicker value={selectedAnnotation.color} onChange={(color) => updateAnnotation(selectedAnnotation.id, { color })} />
                       <div className="field-row"><label className="field-label" htmlFor="highlight-opacity">Opacity</label><span className="field-value">{Math.round((selectedAnnotation.opacity ?? 0.35) * 100)}%</span></div>
                       <input id="highlight-opacity" aria-label="Highlight opacity" type="range" min="10" max="100" step="1" value={Math.round((selectedAnnotation.opacity ?? 0.35) * 100)} onChange={(event) => updateAnnotation(selectedAnnotation.id, { opacity: Number(event.target.value) / 100 })} />
+                      <FixFrameButton annotation={selectedAnnotation} onToggle={(locked) => updateAnnotation(selectedAnnotation.id, { locked })} />
                       <button className="delete-markup" title="Delete selected highlight (Delete)" onClick={deleteSelectedAnnotation}><Trash2 size={15} /> Delete highlight <kbd>Delete</kbd></button>
                     </div>
                   ) : selectedAnnotation?.type === "image" ? (
                     <div className="property-section">
                       <p className="selected-markup-info"><ImagePlus size={16} /> Picture</p>
-                      <p className="resize-hint">Drag the picture to move it, or drag any edge or corner handle to resize.</p>
+                      <p className="resize-hint">Drag the picture to move it. Corner handles resize it proportionally; edge handles crop it.</p>
                       <div className="field-label">Position</div>
                       <div className="layer-buttons" role="group" aria-label="Picture position relative to text">
                         <button type="button" className={selectedAnnotation.layer === "front" ? "active" : ""} aria-pressed={selectedAnnotation.layer === "front"} onClick={() => updateAnnotation(selectedAnnotation.id, { layer: "front" })}><BringToFront size={15} /> In front of text</button>
                         <button type="button" className={selectedAnnotation.layer === "back" ? "active" : ""} aria-pressed={selectedAnnotation.layer === "back"} onClick={() => updateAnnotation(selectedAnnotation.id, { layer: "back" })}><SendToBack size={15} /> Behind text</button>
                       </div>
+                      <FixFrameButton annotation={selectedAnnotation} onToggle={(locked) => updateAnnotation(selectedAnnotation.id, { locked })} />
+                      {selectedAnnotation.crop && (selectedAnnotation.crop.left > 0 || selectedAnnotation.crop.top > 0 || selectedAnnotation.crop.right > 0 || selectedAnnotation.crop.bottom > 0) && (
+                        <button type="button" className="fix-frame-button" disabled={selectedAnnotation.locked} onClick={() => resetImageCrop(selectedAnnotation)}><Crop size={15} /> Reset crop</button>
+                      )}
                       <button className="delete-markup" title="Delete selected picture (Delete)" onClick={deleteSelectedAnnotation}><Trash2 size={15} /> Delete picture <kbd>Delete</kbd></button>
                     </div>
                   ) : selectedAnnotation?.type === "pen" ? (

@@ -395,6 +395,10 @@ const Viewer = memo(function Viewer({
               viewport,
             });
             await textLayerInstance.render();
+            if (!active) return;
+            const endOfContent = window.document.createElement("div");
+            endOfContent.className = "endOfContent";
+            textLayerDiv.append(endOfContent);
           } catch (textErr) {
             if (!(textErr instanceof Error && (textErr.name === "AbortException" || textErr.name === "RenderingCancelledException"))) {
               console.warn("Text layer rendering skipped for page:", textErr);
@@ -575,7 +579,14 @@ const Viewer = memo(function Viewer({
           </div>
         ))}
         <canvas ref={canvasRef} className="pdf-canvas" />
-        <div ref={textLayerRef} className="textLayer" style={overlayStyle} />
+        <div
+          ref={textLayerRef}
+          className="textLayer"
+          style={overlayStyle}
+          onMouseDown={(e) => {
+            e.currentTarget.classList.add("selecting");
+          }}
+        />
         {size && (
           <div
             className={`annotation-layer tool-${tool}${movingTextId ? " move-text" : ""}`}
@@ -1176,6 +1187,20 @@ export default function App() {
       ),
     );
   }, [activeDocId, sourceBytes, fileName, pages, annotations, selectedPageId, selectedAnnotationId, zoom]);
+
+  useEffect(() => {
+    const onPointerUp = () => {
+      window.document.querySelectorAll(".textLayer.selecting").forEach((element) => {
+        element.classList.remove("selecting");
+      });
+    };
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("blur", onPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("blur", onPointerUp);
+    };
+  }, []);
 
   // Auto-cache all active unsaved documents to IndexedDB
   useEffect(() => {

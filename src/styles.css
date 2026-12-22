@@ -1019,7 +1019,160 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dark .welcome-bottom { border-top-color: #272b35; color: #94a3b8; background: #16181fa6; }
 .dark .welcome-bottom i { background: #475569; }
 
-/* ================= CONFIRMATION MODAL ================= */
+/* ================= DOCUMENT TABS BAR ================= */
+.document-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 20px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.document-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+  flex: none;
+}
+
+.document-tab:hover {
+  background: #f1f5f9;
+  color: #1e293b;
+  border-color: #cbd5e1;
+}
+
+.document-tab.active {
+  background: #ffffff;
+  color: var(--blue);
+  border-color: var(--blue);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(49, 94, 232, 0.12);
+}
+
+.document-tab .tab-icon {
+  flex: none;
+  opacity: 0.75;
+}
+
+.document-tab.active .tab-icon {
+  opacity: 1;
+}
+
+.document-tab .tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.document-tab .tab-close-btn {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  margin-left: 2px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+  transition: all 0.12s ease;
+  flex: none;
+}
+
+.document-tab .tab-close-btn:hover {
+  background: #fee2e2;
+  color: #ef4444;
+}
+
+.document-tab.active .tab-close-btn:hover {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.tab-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex: none;
+}
+
+.tab-add-btn:hover {
+  background: #f1f5f9;
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.dark .document-tabs-bar {
+  background: #141720;
+  border-bottom-color: #272b35;
+}
+
+.dark .document-tab {
+  background: #1a1d24;
+  border-color: #272b35;
+  color: #94a3b8;
+}
+
+.dark .document-tab:hover {
+  background: #222630;
+  color: #e2e8f0;
+  border-color: #333947;
+}
+
+.dark .document-tab.active {
+  background: #1e222d;
+  border-color: #3b82f6;
+  color: #60a5fa;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+.dark .document-tab .tab-close-btn {
+  color: #64748b;
+}
+
+.dark .document-tab .tab-close-btn:hover {
+  background: #3c191d;
+  color: #f87171;
+}
+
+.dark .tab-add-btn {
+  border-color: #333947;
+  color: #94a3b8;
+}
+
+.dark .tab-add-btn:hover {
+  background: #222630;
+  border-color: #3b82f6;
+  color: #60a5fa;
+}
+
+/* ================= MODALS & POP-UPS ================= */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1043,6 +1196,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   animation: scaleUp 0.15s ease-out;
 }
 
+.modal-card-wide {
+  max-width: 520px;
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;
@@ -1061,6 +1218,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .modal-icon-badge.danger {
   background: #fef2f2;
   color: #ef4444;
+}
+
+.modal-icon-badge.primary {
+  background: #eff6ff;
+  color: var(--blue);
+}
+
+.modal-icon-badge.warning {
+  background: #fffbeb;
+  color: #f59e0b;
 }
 
 .modal-title-group h3 {
@@ -1084,6 +1251,56 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   margin-top: 24px;
 }
 
+.limit-docs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 0;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.limit-doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.limit-doc-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.limit-doc-info span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.limit-doc-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.button-sm {
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 5px;
+}
+
 .dark .modal-backdrop {
   background: rgba(0, 0, 0, 0.75);
 }
@@ -1099,12 +1316,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   color: #f87171;
 }
 
+.dark .modal-icon-badge.primary {
+  background: #1e2d4d;
+  color: #60a5fa;
+}
+
+.dark .modal-icon-badge.warning {
+  background: #3d2f16;
+  color: #fbbf24;
+}
+
 .dark .modal-title-group h3 {
   color: #f1f5f9;
 }
 
 .dark .modal-title-group p {
   color: #94a3b8;
+}
+
+.dark .limit-doc-item {
+  background: #1a1d24;
+  border-color: #272b35;
+}
+
+.dark .limit-doc-info {
+  color: #e2e8f0;
 }
 
 @keyframes fadeIn {

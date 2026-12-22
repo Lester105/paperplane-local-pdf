@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
@@ -55,7 +56,12 @@ import {
   useState,
 } from "react";
 import * as pdfjs from "pdfjs-dist";
-import { clearDraft, loadDraft, saveDraft } from "./lib/draft-storage";
+import {
+  clearMultiDraft,
+  loadMultiDraft,
+  saveMultiDraft,
+  type DocumentTab,
+} from "./lib/draft-storage";
 import { createPageItems, exportPdf, fileStem, mergePdfs, validatePdfFile } from "./lib/pdf";
 import {
   moveAnnotation,
@@ -989,6 +995,9 @@ function PageThumbnail({
 }
 
 export default function App() {
+  const MAX_DOCUMENTS = 5;
+  const [documents, setDocuments] = useState<DocumentTab[]>([]);
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
   const [sourceBytes, setSourceBytes] = useState<Uint8Array | null>(null);
   const [viewMode, setViewMode] = useState<"editor" | "home">("home");
   const [fileName, setFileName] = useState("");
@@ -1005,6 +1014,10 @@ export default function App() {
   const [rightPanel, setRightPanel] = useState<"properties" | "tools">("properties");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [showRemoveModal, setShowRemoveModal] = useState(false);
+  const [tabToClose, setTabToClose] = useState<DocumentTab | null>(null);
+  const [tabToRemove, setTabToRemove] = useState<DocumentTab | null>(null);
+  const [showLimitModal, setShowLimitModal] = useState(false);
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window === "undefined") return false;
     const saved = localStorage.getItem("theme");
@@ -1020,29 +1033,33 @@ export default function App() {
   const toggleDarkMode = () => setDarkMode((prev) => !prev);
   const [thumbnailDocument, setThumbnailDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
 
-  // Restore cached unsaved draft on initial mount
+  // Restore cached unsaved multi-document drafts on initial mount
   useEffect(() => {
     let active = true;
-    void loadDraft().then(async (draft) => {
-      if (!active || !draft || !draft.sourceBytes) return;
+    void loadMultiDraft().then(async (multi) => {
+      if (!active || !multi || multi.documents.length === 0) return;
       try {
-        const doc = await pdfjs.getDocument({ data: draft.sourceBytes.slice() }).promise;
+        const activeDoc = multi.documents.find((d) => d.id === multi.activeDocumentId) ?? multi.documents[0];
+        const doc = await pdfjs.getDocument({ data: activeDoc.sourceBytes.slice() }).promise;
         if (!active) {
           void doc.destroy();
           return;
         }
+        setDocuments(multi.documents);
+        setActiveDocId(activeDoc.id);
         setThumbnailDocument(doc);
-        setSourceBytes(draft.sourceBytes);
-        setFileName(draft.fileName);
-        setPages(draft.pages);
-        setAnnotations(draft.annotations);
-        setSelectedPageId(draft.selectedPageId ?? draft.pages[0]?.id ?? null);
-        setSelectedAnnotationId(draft.selectedAnnotationId);
+        setSourceBytes(activeDoc.sourceBytes);
+        setFileName(activeDoc.fileName);
+        setPages(activeDoc.pages);
+        setAnnotations(activeDoc.annotations);
+        setSelectedPageId(activeDoc.selectedPageId ?? activeDoc.pages[0]?.id ?? null);
+        setSelectedAnnotationId(activeDoc.selectedAnnotationId);
+        setZoom(activeDoc.zoom ?? 0.9);
         editorStateRef.current = {
-          pages: draft.pages,
-          annotations: draft.annotations,
-          selectedPageId: draft.selectedPageId ?? draft.pages[0]?.id ?? null,
-          selectedAnnotationId: draft.selectedAnnotationId,
+          pages: activeDoc.pages,
+          annotations: activeDoc.annotations,
+          selectedPageId: activeDoc.selectedPageId ?? activeDoc.pages[0]?.id ?? null,
+          selectedAnnotationId: activeDoc.selectedAnnotationId,
         };
         setViewMode("editor");
       } catch (err) {
@@ -1054,32 +1071,59 @@ export default function App() {
     };
   }, []);
 
-  // Auto-cache active unsaved edits to IndexedDB
+  // Sync active document state back to documents array
   useEffect(() => {
-    if (!sourceBytes || pages.length === 0) return;
+    if (!activeDocId || !sourceBytes) return;
+    setDocuments((prev) =>
+      prev.map((doc) =>
+        doc.id === activeDocId
+          ? {
+              ...doc,
+              sourceBytes,
+              fileName,
+              pages,
+              annotations,
+              selectedPageId,
+              selectedAnnotationId,
+              zoom,
+              lastModified: Date.now(),
+            }
+          : doc,
+      ),
+    );
+  }, [activeDocId, sourceBytes, fileName, pages, annotations, selectedPageId, selectedAnnotationId, zoom]);
+
+  // Auto-cache all active unsaved documents to IndexedDB
+  useEffect(() => {
+    if (documents.length === 0) {
+      void clearMultiDraft();
+      return;
+    }
     const timer = window.setTimeout(() => {
-      void saveDraft({
-        sourceBytes,
-        fileName,
-        pages,
-        annotations,
-        selectedPageId,
-        selectedAnnotationId,
+      void saveMultiDraft({
+        documents,
+        activeDocumentId: activeDocId,
         savedAt: Date.now(),
       });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [sourceBytes, fileName, pages, annotations, selectedPageId, selectedAnnotationId]);
+  }, [documents, activeDocId]);
 
-  // Handle Escape key to dismiss remove confirmation modal
+  // Handle Escape key to dismiss modals
   useEffect(() => {
-    if (!showRemoveModal) return;
+    if (!showRemoveModal && !tabToClose && !tabToRemove && !showLimitModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowRemoveModal(false);
+      if (e.key === "Escape") {
+        setShowRemoveModal(false);
+        setTabToClose(null);
+        setTabToRemove(null);
+        setShowLimitModal(false);
+        setPendingFile(null);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showRemoveModal]);
+  }, [showRemoveModal, tabToClose, tabToRemove, showLimitModal]);
   const openInputRef = useRef<HTMLInputElement>(null);
   const mergeInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1300,6 +1344,14 @@ export default function App() {
     if (!file) return;
     setError("");
     setNotice("");
+
+    if (documents.length >= MAX_DOCUMENTS) {
+      setPendingFile(file);
+      setShowLimitModal(true);
+      if (openInputRef.current) openInputRef.current.value = "";
+      return;
+    }
+
     try {
       await validatePdfFile(file);
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1310,14 +1362,29 @@ export default function App() {
         throw new Error("This PDF has no pages.");
       }
       const nextPages = createPageItems(count);
+      const newDocId = crypto.randomUUID();
+      const newTab: DocumentTab = {
+        id: newDocId,
+        sourceBytes: bytes,
+        fileName: file.name,
+        pages: nextPages,
+        annotations: {},
+        selectedPageId: nextPages[0]?.id ?? null,
+        selectedAnnotationId: null,
+        zoom: 0.9,
+        lastModified: Date.now(),
+      };
+
       setThumbnailDocument((prev) => {
         if (prev) void prev.destroy();
         return doc;
       });
+      setActiveDocId(newDocId);
       setSourceBytes(bytes);
       setFileName(file.name);
       setPages(nextPages);
       setAnnotations({});
+      setDocuments((prev) => [...prev, newTab]);
       editorStateRef.current = {
         pages: nextPages,
         annotations: {},
@@ -1338,41 +1405,123 @@ export default function App() {
     } finally {
       if (openInputRef.current) openInputRef.current.value = "";
     }
-  }, []);
+  }, [documents.length]);
+
+  const switchToTab = useCallback(async (tab: DocumentTab) => {
+    if (tab.id === activeDocId) return;
+    try {
+      const doc = await pdfjs.getDocument({ data: tab.sourceBytes.slice() }).promise;
+      setThumbnailDocument((prev) => {
+        if (prev) void prev.destroy();
+        return doc;
+      });
+      setActiveDocId(tab.id);
+      setSourceBytes(tab.sourceBytes);
+      setFileName(tab.fileName);
+      setPages(tab.pages);
+      setAnnotations(tab.annotations);
+      setSelectedPageId(tab.selectedPageId ?? tab.pages[0]?.id ?? null);
+      setSelectedAnnotationId(tab.selectedAnnotationId);
+      setZoom(tab.zoom ?? 0.9);
+      editorStateRef.current = {
+        pages: tab.pages,
+        annotations: tab.annotations,
+        selectedPageId: tab.selectedPageId ?? tab.pages[0]?.id ?? null,
+        selectedAnnotationId: tab.selectedAnnotationId,
+      };
+      clearUndoHistory();
+      textEditRef.current = null;
+      setEditingTextId(null);
+      setMovingTextId(null);
+      setTool("select");
+      setViewMode("editor");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not switch to document.");
+    }
+  }, [activeDocId]);
+
+  const closeAndRemoveTab = useCallback(async (idToRemove: string) => {
+    const remaining = documents.filter((d) => d.id !== idToRemove);
+    setDocuments(remaining);
+
+    if (remaining.length === 0) {
+      await clearMultiDraft();
+      setThumbnailDocument((prev) => {
+        if (prev) void prev.destroy();
+        return null;
+      });
+      setActiveDocId(null);
+      setSourceBytes(null);
+      setFileName("");
+      setPages([]);
+      setAnnotations({});
+      editorStateRef.current = {
+        pages: [],
+        annotations: {},
+        selectedPageId: null,
+        selectedAnnotationId: null,
+      };
+      clearUndoHistory();
+      setSelectedPageId(null);
+      setSelectedAnnotationId(null);
+      setViewMode("home");
+      return;
+    }
+
+    if (activeDocId === idToRemove) {
+      const nextDoc = remaining[0];
+      await switchToTab(nextDoc);
+    }
+  }, [documents, activeDocId, switchToTab]);
+
+  const saveDocumentTab = useCallback(async (docTab: DocumentTab, removeAfter = false) => {
+    try {
+      const bytes = await exportPdf(docTab.sourceBytes, docTab.pages, docTab.annotations);
+      const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement("a");
+      link.href = url;
+      link.download = `${fileStem(docTab.fileName)}-edited.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice(`Saved ${docTab.fileName}`);
+
+      if (removeAfter) {
+        await closeAndRemoveTab(docTab.id);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this PDF.");
+    }
+  }, [closeAndRemoveTab]);
+
+  const saveAndReplaceWithPending = async (docToSave: DocumentTab) => {
+    const file = pendingFile;
+    setShowLimitModal(false);
+    setPendingFile(null);
+    await saveDocumentTab(docToSave, true);
+    if (file) {
+      setTimeout(() => void openFile(file), 60);
+    }
+  };
+
+  const removeAndReplaceWithPending = async (docToRemove: DocumentTab) => {
+    setShowLimitModal(false);
+    setTabToRemove(docToRemove);
+  };
 
   const goHome = useCallback(() => {
     setViewMode("home");
   }, []);
 
   const confirmRemoveDocument = useCallback(async () => {
+    const docToRemoveId = tabToRemove?.id ?? activeDocId;
+    setTabToRemove(null);
     setShowRemoveModal(false);
-    await clearDraft();
-    setThumbnailDocument((prev) => {
-      if (prev) void prev.destroy();
-      return null;
-    });
-    setSourceBytes(null);
-    setFileName("");
-    setPages([]);
-    setAnnotations({});
-    editorStateRef.current = {
-      pages: [],
-      annotations: {},
-      selectedPageId: null,
-      selectedAnnotationId: null,
-    };
-    clearUndoHistory();
-    setSelectedPageId(null);
-    setSelectedAnnotationId(null);
-    textEditRef.current = null;
-    setEditingTextId(null);
-    setMovingTextId(null);
-    setTool("select");
-    setInspectorOpen(false);
-    setViewMode("home");
+    if (!docToRemoveId) return;
+    await closeAndRemoveTab(docToRemoveId);
     setNotice("Document removed.");
     if (openInputRef.current) openInputRef.current.value = "";
-  }, []);
+  }, [tabToRemove, activeDocId, closeAndRemoveTab]);
 
   const onOpenInput = (event: ChangeEvent<HTMLInputElement>) => void openFile(event.target.files?.[0]);
 
@@ -1517,31 +1666,13 @@ export default function App() {
       URL.revokeObjectURL(url);
       setNotice(currentPageOnly ? "Current page downloaded as a PDF." : "Edited PDF downloaded to your device.");
 
-      if (!currentPageOnly) {
-        await clearDraft();
-        setThumbnailDocument((prev) => {
-          if (prev) void prev.destroy();
-          return null;
-        });
-        setSourceBytes(null);
-        setFileName("");
-        setPages([]);
-        setAnnotations({});
-        editorStateRef.current = {
-          pages: [],
-          annotations: {},
-          selectedPageId: null,
-          selectedAnnotationId: null,
-        };
-        clearUndoHistory();
-        setSelectedPageId(null);
-        setSelectedAnnotationId(null);
-        setViewMode("home");
+      if (!currentPageOnly && activeDocId) {
+        await closeAndRemoveTab(activeDocId);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this PDF.");
     }
-  }, [annotations, currentPage, currentPageIndex, fileName, pages, sourceBytes]);
+  }, [annotations, currentPage, currentPageIndex, fileName, pages, sourceBytes, activeDocId, closeAndRemoveTab]);
 
   useEffect(() => {
     const scroller = stageScrollRef.current;
@@ -1982,7 +2113,10 @@ export default function App() {
               <button
                 type="button"
                 className="button button-remove-doc"
-                onClick={() => setShowRemoveModal(true)}
+                onClick={() => {
+                  const currentDoc = documents.find((d) => d.id === activeDocId) ?? null;
+                  setTabToRemove(currentDoc);
+                }}
                 title="Remove this document"
                 aria-label="Remove this document"
               >
@@ -2007,6 +2141,50 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {sourceBytes && viewMode === "editor" && documents.length > 0 && (
+        <nav className="document-tabs-bar" aria-label="Open documents">
+          {documents.map((doc) => {
+            const isActive = doc.id === activeDocId;
+            return (
+              <div
+                key={doc.id}
+                role="tab"
+                aria-selected={isActive}
+                className={`document-tab${isActive ? " active" : ""}`}
+                onClick={() => void switchToTab(doc)}
+              >
+                <FileText size={13} className="tab-icon" />
+                <span className="tab-title" title={doc.fileName}>{doc.fileName}</span>
+                <button
+                  type="button"
+                  className="tab-close-btn"
+                  title={`Close ${doc.fileName}`}
+                  aria-label={`Close ${doc.fileName}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTabToClose(doc);
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            );
+          })}
+          {documents.length < MAX_DOCUMENTS && (
+            <button
+              type="button"
+              className="tab-add-btn"
+              onClick={() => openInputRef.current?.click()}
+              title="Open another PDF document (up to 5)"
+              aria-label="Open another PDF document"
+            >
+              <Plus size={13} />
+              <span>New tab</span>
+            </button>
+          )}
+        </nav>
+      )}
 
       <main className="workspace">
         {viewMode === "home" || !sourceBytes ? (
@@ -2302,10 +2480,10 @@ export default function App() {
         )}
       </main>
 
-      {showRemoveModal && (
+      {(showRemoveModal || tabToRemove !== null) && (
         <div
           className="modal-backdrop"
-          onClick={() => setShowRemoveModal(false)}
+          onClick={() => { setShowRemoveModal(false); setTabToRemove(null); }}
           role="presentation"
         >
           <div
@@ -2321,14 +2499,17 @@ export default function App() {
               </div>
               <div className="modal-title-group">
                 <h3 id="remove-dialog-title">Remove document?</h3>
-                <p>Are you sure you want to remove this document? Any unsaved edits will be permanently lost.</p>
+                <p>
+                  Are you sure you want to remove{" "}
+                  <b>{tabToRemove?.fileName ?? fileName}</b>? Any unsaved edits will be permanently lost.
+                </p>
               </div>
             </div>
             <div className="modal-actions">
               <button
                 type="button"
                 className="button button-outline"
-                onClick={() => setShowRemoveModal(false)}
+                onClick={() => { setShowRemoveModal(false); setTabToRemove(null); }}
               >
                 Cancel
               </button>
@@ -2338,6 +2519,128 @@ export default function App() {
                 onClick={() => void confirmRemoveDocument()}
               >
                 <Trash2 size={15} /> Remove document
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tabToClose && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setTabToClose(null)}
+          role="presentation"
+        >
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="close-tab-title"
+          >
+            <div className="modal-header">
+              <div className="modal-icon-badge primary">
+                <FileText size={20} />
+              </div>
+              <div className="modal-title-group">
+                <h3 id="close-tab-title">Close document?</h3>
+                <p>
+                  <b>{tabToClose.fileName}</b> has unsaved changes. Would you like to save it before closing?
+                </p>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setTabToClose(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                onClick={() => {
+                  const doc = tabToClose;
+                  setTabToClose(null);
+                  setTabToRemove(doc);
+                }}
+              >
+                <Trash2 size={15} /> Remove
+              </button>
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => {
+                  const doc = tabToClose;
+                  setTabToClose(null);
+                  void saveDocumentTab(doc, true);
+                }}
+              >
+                <Download size={15} /> Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLimitModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => { setShowLimitModal(false); setPendingFile(null); }}
+          role="presentation"
+        >
+          <div
+            className="modal-card modal-card-wide"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="limit-dialog-title"
+          >
+            <div className="modal-header">
+              <div className="modal-icon-badge warning">
+                <AlertCircle size={20} />
+              </div>
+              <div className="modal-title-group">
+                <h3 id="limit-dialog-title">Document limit reached (5 max)</h3>
+                <p>
+                  You have reached the maximum limit of 5 open documents. Please save or remove one of the open documents to open another file.
+                </p>
+              </div>
+            </div>
+            <div className="limit-docs-list">
+              {documents.map((doc) => (
+                <div key={doc.id} className="limit-doc-item">
+                  <div className="limit-doc-info">
+                    <FileText size={15} />
+                    <span title={doc.fileName}>{doc.fileName}</span>
+                  </div>
+                  <div className="limit-doc-actions">
+                    <button
+                      type="button"
+                      className="button button-outline button-sm"
+                      onClick={() => void saveAndReplaceWithPending(doc)}
+                    >
+                      <Download size={13} /> Save & Close
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-danger button-sm"
+                      onClick={() => void removeAndReplaceWithPending(doc)}
+                    >
+                      <Trash2 size={13} /> Remove
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => { setShowLimitModal(false); setPendingFile(null); }}
+              >
+                Cancel
               </button>
             </div>
           </div>

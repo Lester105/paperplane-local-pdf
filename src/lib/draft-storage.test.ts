@@ -1,5 +1,14 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { clearDraft, loadDraft, saveDraft, type CachedDraft } from "./draft-storage";
+import {
+  clearDraft,
+  clearMultiDraft,
+  loadDraft,
+  loadMultiDraft,
+  saveDraft,
+  saveMultiDraft,
+  type CachedDraft,
+  type CachedMultiDraft,
+} from "./draft-storage";
 
 // Minimal in-memory mock for IndexedDB in node test environment
 class MockIDBStore {
@@ -62,9 +71,10 @@ describe("draft-storage", () => {
       (window as unknown as { indexedDB: typeof mockIndexedDB }).indexedDB = mockIndexedDB;
     }
     await clearDraft();
+    await clearMultiDraft();
   });
 
-  it("saves and loads a draft successfully", async () => {
+  it("saves and loads a single draft successfully", async () => {
     const sampleDraft: CachedDraft = {
       sourceBytes: new Uint8Array([1, 2, 3, 4, 5]),
       fileName: "test_doc.pdf",
@@ -99,21 +109,65 @@ describe("draft-storage", () => {
     expect(loaded?.selectedAnnotationId).toBe("t1");
   });
 
-  it("clears the draft accurately", async () => {
-    const sampleDraft: CachedDraft = {
-      sourceBytes: new Uint8Array([10, 20]),
-      fileName: "temp.pdf",
-      pages: [],
-      annotations: {},
-      selectedPageId: null,
-      selectedAnnotationId: null,
+  it("saves and loads multi-document drafts up to 5 tabs", async () => {
+    const multiDraft: CachedMultiDraft = {
+      documents: [
+        {
+          id: "doc-1",
+          sourceBytes: new Uint8Array([1, 2, 3]),
+          fileName: "file1.pdf",
+          pages: [{ id: "p1", sourceIndex: 0, rotation: 0 }],
+          annotations: {},
+          selectedPageId: "p1",
+          selectedAnnotationId: null,
+          zoom: 0.9,
+        },
+        {
+          id: "doc-2",
+          sourceBytes: new Uint8Array([4, 5, 6]),
+          fileName: "file2.pdf",
+          pages: [{ id: "p2", sourceIndex: 0, rotation: 90 }],
+          annotations: {},
+          selectedPageId: "p2",
+          selectedAnnotationId: null,
+          zoom: 1.1,
+        },
+      ],
+      activeDocumentId: "doc-2",
       savedAt: Date.now(),
     };
 
-    await saveDraft(sampleDraft);
-    expect(await loadDraft()).not.toBeNull();
+    await saveMultiDraft(multiDraft);
+    const loaded = await loadMultiDraft();
 
-    await clearDraft();
-    expect(await loadDraft()).toBeNull();
+    expect(loaded).not.toBeNull();
+    expect(loaded?.documents).toHaveLength(2);
+    expect(loaded?.activeDocumentId).toBe("doc-2");
+    expect(loaded?.documents[1].fileName).toBe("file2.pdf");
+    expect(loaded?.documents[1].pages[0].rotation).toBe(90);
+  });
+
+  it("clears multi-document drafts accurately", async () => {
+    const multiDraft: CachedMultiDraft = {
+      documents: [
+        {
+          id: "doc-1",
+          sourceBytes: new Uint8Array([1]),
+          fileName: "f.pdf",
+          pages: [],
+          annotations: {},
+          selectedPageId: null,
+          selectedAnnotationId: null,
+        },
+      ],
+      activeDocumentId: "doc-1",
+      savedAt: Date.now(),
+    };
+
+    await saveMultiDraft(multiDraft);
+    expect(await loadMultiDraft()).not.toBeNull();
+
+    await clearMultiDraft();
+    expect(await loadMultiDraft()).toBeNull();
   });
 });

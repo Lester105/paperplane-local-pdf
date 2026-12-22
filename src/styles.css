@@ -522,9 +522,88 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .layer-buttons button { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid #e5e8ee; border-radius: 4px; color: #707783; background: #fff; cursor: pointer; font-size: 10px; font-weight: 500; }
 .layer-buttons button:hover { background: #f7f8fb; }
 .layer-buttons button.active { border-color: #b7c5f6; color: var(--blue); background: #edf1ff; }
-.annotation-layer { position: absolute; inset: 0; overflow: hidden; }
-.annotation-layer.tool-text, .annotation-layer.tool-highlight { cursor: crosshair; }
-.annotation-layer.tool-draw { cursor: crosshair; touch-action: none; }
+/* PDF.js Text Layer for document text dragging & selection */
+.textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  -webkit-text-size-adjust: none;
+  -moz-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+}
+.textLayer span.markedContent {
+  top: 0;
+  height: 0;
+}
+.textLayer span[role="img"] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.textLayer ::-moz-selection {
+  background: rgba(37, 99, 235, 0.35);
+}
+.textLayer ::selection {
+  background: rgba(37, 99, 235, 0.35);
+}
+.textLayer br::-moz-selection {
+  background: transparent;
+}
+.textLayer br::selection {
+  background: transparent;
+}
+.textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.annotation-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 3;
+}
+.annotation-layer.tool-select {
+  pointer-events: none;
+}
+.annotation-layer.tool-select > * {
+  pointer-events: auto;
+}
+.annotation-layer.tool-text, .annotation-layer.tool-highlight {
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.annotation-layer.tool-draw {
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
 .annotation-layer.tool-select .text-annotation, .annotation-layer.tool-select .highlight-annotation { cursor: grab; }
 .annotation-layer.tool-select .text-annotation:active, .annotation-layer.tool-select .highlight-annotation:active { cursor: grabbing; }
 .annotation-layer.move-text .text-annotation.move-active { cursor: move; }

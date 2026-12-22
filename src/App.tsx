@@ -273,6 +273,7 @@ const Viewer = memo(function Viewer({
 }) {
   const shellRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textLayerRef = useRef<HTMLDivElement>(null);
   const textEditorRef = useRef<HTMLTextAreaElement>(null);
   const [size, setSize] = useState<RenderedSize | null>(null);
   const [rendering, setRendering] = useState(false);
@@ -333,29 +334,39 @@ const Viewer = memo(function Viewer({
         canvasRef.current.style.width = `${displayViewport.width}px`;
         canvasRef.current.style.height = `${displayViewport.height}px`;
       }
+      if (textLayerRef.current) {
+        textLayerRef.current.style.width = `${displayViewport.width}px`;
+        textLayerRef.current.style.height = `${displayViewport.height}px`;
+        textLayerRef.current.style.setProperty("--scale-factor", `${displayViewport.scale}`);
+      }
     });
     return () => {
       active = false;
     };
   }, [document, page.sourceIndex, page.rotation, zoom]);
 
-  // Rasterize canvas only when page is in range and zoom gesture settles
+  // Rasterize canvas and text layer only when page is in range and zoom gesture settles
   useEffect(() => {
     const canvas = canvasRef.current;
+    const textLayerDiv = textLayerRef.current;
     if (!document || !canvas) return;
     let active = true;
     let renderTask: pdfjs.RenderTask | null = null;
+    let textLayerInstance: pdfjs.TextLayer | null = null;
+
     if (inRange) {
       setRendering(true);
     } else {
       canvas.width = 0;
       canvas.height = 0;
+      if (textLayerDiv) textLayerDiv.replaceChildren();
       setRendering(false);
       return;
     }
+
     document
       .getPage(page.sourceIndex + 1)
-      .then((pdfPage) => {
+      .then(async (pdfPage) => {
         if (!active) return;
         const rotation = ((pdfPage.rotate + page.rotation) % 360 + 360) % 360;
         const viewport = pdfPage.getViewport({ scale: renderedZoom, rotation });
@@ -364,25 +375,52 @@ const Viewer = memo(function Viewer({
         const outputScale = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.ceil(viewport.width * outputScale);
         canvas.height = Math.ceil(viewport.height * outputScale);
+
         renderTask = pdfPage.render({
           canvasContext: context,
           viewport,
           background: "rgba(0, 0, 0, 0)",
           transform: outputScale === 1 ? undefined : [outputScale, 0, 0, outputScale, 0, 0],
         });
-        return renderTask.promise;
+
+        if (textLayerDiv) {
+          textLayerDiv.replaceChildren();
+          textLayerDiv.style.setProperty("--scale-factor", `${renderedZoom}`);
+          try {
+            const textContent = await pdfPage.getTextContent();
+            if (!active) return;
+            textLayerInstance = new pdfjs.TextLayer({
+              textContentSource: textContent,
+              container: textLayerDiv,
+              viewport,
+            });
+            await textLayerInstance.render();
+          } catch (textErr) {
+            if (!(textErr instanceof Error && (textErr.name === "AbortException" || textErr.name === "RenderingCancelledException"))) {
+              console.warn("Text layer rendering skipped for page:", textErr);
+            }
+          }
+        }
+
+        await renderTask.promise;
       })
       .then(() => {
         if (active) setRendering(false);
       })
       .catch((cause: unknown) => {
-        if (active && !(cause instanceof Error && cause.name === "RenderingCancelledException")) {
+        if (active && !(cause instanceof Error && (cause.name === "RenderingCancelledException" || cause.name === "AbortException"))) {
           onRenderError(cause instanceof Error ? cause.message : "The PDF page could not be rendered.");
         }
       });
+
     return () => {
       active = false;
       renderTask?.cancel();
+      try {
+        textLayerInstance?.cancel();
+      } catch {
+        // ignore cancellation
+      }
     };
   }, [document, page.sourceIndex, page.rotation, renderedZoom, inRange, onRenderError]);
 
@@ -537,6 +575,7 @@ const Viewer = memo(function Viewer({
           </div>
         ))}
         <canvas ref={canvasRef} className="pdf-canvas" />
+        <div ref={textLayerRef} className="textLayer" style={overlayStyle} />
         {size && (
           <div
             className={`annotation-layer tool-${tool}${movingTextId ? " move-text" : ""}`}

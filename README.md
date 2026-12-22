@@ -19,6 +19,7 @@
 
 - 🔒 **100% Client-Side Privacy** – No accounts, tracking, or cloud storage. Files are processed entirely in browser memory.
 - 📑 **Multi-Document Tabs (Up to 5 Open Files)** – Open, edit, and seamlessly switch between up to 5 concurrent PDF documents directly from the document tab bar.
+- 🔍 **Native Document Text Selection & Copying** – Click and drag directly across document content to select, highlight, and copy (`Ctrl+C`) original PDF text with full font geometry precision.
 - 💾 **IndexedDB Session Draft Persistence** – Edits, page modifications, and annotations across all open tabs are automatically cached in local IndexedDB so work is safely preserved across page refreshes.
 - 🛡️ **Safe Native Save & Dialog Handling** – Uses the File System Access API (`showSaveFilePicker`) with graceful `AbortError` cancellation detection, ensuring documents are never discarded if the OS Save dialog is cancelled.
 - 📄 **Page Management & Merging** – Reorder, rotate in 90° increments, duplicate, and delete pages. Seamlessly merge additional PDF files into the working document.

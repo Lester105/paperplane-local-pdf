@@ -537,7 +537,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   transform-origin: 0 0;
   caret-color: CanvasText;
   z-index: 2;
-  cursor: text;
+  cursor: default;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -587,7 +587,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   position: absolute;
   inset: 100% 0 0;
   z-index: 0;
-  cursor: text;
+  cursor: default;
   user-select: none;
   -webkit-user-select: none;
   pointer-events: none;

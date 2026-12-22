@@ -67,6 +67,29 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
 }
 .brand-group { min-width: 0; gap: 11px; }
+.brand-back-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex: none;
+  margin-right: 2px;
+}
+.brand-back-button:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+.brand-back-button:active {
+  transform: scale(0.95);
+}
 .brand-button {
   display: inline-flex;
   align-items: center;
@@ -216,8 +239,43 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-size: 14px;
   line-height: 1.75;
 }
+.welcome-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 4px;
+}
 .welcome-open { min-height: 43px; padding: 0 17px; font-size: 13px; }
 .welcome-open svg:last-child { margin-left: 9px; }
+.welcome-resume {
+  min-height: 43px;
+  padding: 0 18px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #ffffff;
+  color: #1e293b;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+.welcome-resume:hover {
+  background: #f8fafc;
+  border-color: var(--blue);
+  color: var(--blue);
+  box-shadow: 0 2px 8px rgba(49, 94, 232, 0.12);
+}
+.welcome-resume:active {
+  transform: scale(0.98);
+}
+.welcome-resume svg:last-child {
+  margin-left: 2px;
+}
 .welcome-footnote { display: flex; align-items: center; gap: 7px; margin-top: 20px; color: #838a96; font-size: 11px; }
 .welcome-footnote svg { color: #679773; }
 .welcome-art { position: relative; display: grid; min-height: 430px; place-items: center; }
@@ -776,6 +834,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dark body { background: #111317; color: #e2e8f0; }
 .dark .app-shell { background: #111317; }
 .dark .topbar { background: #1a1d24; border-bottom-color: #272b35; }
+.dark .brand-back-button {
+  background: #222630;
+  border-color: #333947;
+  color: #cbd5e1;
+}
+.dark .brand-back-button:hover {
+  background: #2a303d;
+  border-color: #4b5568;
+  color: #ffffff;
+}
 .dark .brand-divider { background: #272b35; }
 .dark .product-label { color: #94a3b8; }
 .dark .document-title-text { color: #e2e8f0; }
@@ -895,6 +963,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dark .welcome-copy h1 { color: #f1f5f9; }
 .dark .welcome-copy > p { color: #94a3b8; }
 .dark .welcome-footnote { color: #64748b; }
+.dark .welcome-resume {
+  background: #1e222c;
+  color: #f1f5f9;
+  border-color: #333a49;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+.dark .welcome-resume:hover {
+  background: #272d3b;
+  border-color: var(--blue);
+  color: #60a5fa;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.25);
+}
 .dark .art-glow { background: radial-gradient(circle, #29396e60 0%, #1e254040 50%, #14172000 73%); }
 .dark .art-page { border-color: #2d3546; background: #1e222d; box-shadow: 0 24px 60px #00000080, 0 5px 16px #00000050; }
 .dark .page-back { background: #181c25; }

@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowRight,
   ArrowUp,
   Bold,
@@ -13,6 +14,7 @@ import {
   CloudOff,
   Copy,
   Download,
+  FileEdit,
   FilePlus2,
   Files,
   FileText,
@@ -987,6 +989,7 @@ function PageThumbnail({
 
 export default function App() {
   const [sourceBytes, setSourceBytes] = useState<Uint8Array | null>(null);
+  const [viewMode, setViewMode] = useState<"editor" | "home">("home");
   const [fileName, setFileName] = useState("");
   const [pages, setPages] = useState<PageItem[]>([]);
   const [annotations, setAnnotations] = useState<AnnotationMap>(EMPTY_ANNOTATIONS);
@@ -1265,6 +1268,7 @@ export default function App() {
       textEditRef.current = null;
       setEditingTextId(null);
       setTool("select");
+      setViewMode("editor");
       setNotice("PDF opened. Your edits stay on this device.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open this PDF.");
@@ -1274,31 +1278,7 @@ export default function App() {
   }, []);
 
   const goHome = useCallback(() => {
-    setThumbnailDocument((prev) => {
-      if (prev) void prev.destroy();
-      return null;
-    });
-    setSourceBytes(null);
-    setFileName("");
-    setPages([]);
-    setAnnotations({});
-    editorStateRef.current = {
-      pages: [],
-      annotations: {},
-      selectedPageId: null,
-      selectedAnnotationId: null,
-    };
-    clearUndoHistory();
-    setSelectedPageId(null);
-    setSelectedAnnotationId(null);
-    textEditRef.current = null;
-    setEditingTextId(null);
-    setMovingTextId(null);
-    setTool("select");
-    setInspectorOpen(false);
-    setError("");
-    setNotice("");
-    if (openInputRef.current) openInputRef.current.value = "";
+    setViewMode("home");
   }, []);
 
   const onOpenInput = (event: ChangeEvent<HTMLInputElement>) => void openFile(event.target.files?.[0]);
@@ -1322,6 +1302,7 @@ export default function App() {
       setSourceBytes(mergedBytes);
       setPages(nextPages);
       setAnnotations({});
+      setViewMode("editor");
       editorStateRef.current = {
         pages: nextPages,
         annotations: {},
@@ -1432,7 +1413,7 @@ export default function App() {
     try {
       const selected = currentPageOnly ? new Set([currentPage.id]) : undefined;
       const bytes = await exportPdf(sourceBytes, pages, annotations, selected);
-      const blob = new Blob([bytes], { type: "application/pdf" });
+      const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const link = window.document.createElement("a");
       link.href = url;
@@ -1847,12 +1828,23 @@ export default function App() {
     <div className="app-shell" onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
       <header className="topbar">
         <div className="brand-group">
+          {sourceBytes && viewMode === "editor" && (
+            <button
+              type="button"
+              className="brand-back-button"
+              onClick={goHome}
+              title="Return to home screen"
+              aria-label="Return to home screen"
+            >
+              <ArrowLeft size={16} />
+            </button>
+          )}
           <button
             type="button"
             className="brand-button"
             onClick={goHome}
-            title="Go to home"
-            aria-label="Paperplane — Go to home"
+            title="Return to home screen"
+            aria-label="Paperplane — Return to home screen"
           >
             <img
               className="brand-logo"
@@ -1861,7 +1853,7 @@ export default function App() {
             />
           </button>
           <span className="brand-divider" />
-          {sourceBytes ? (
+          {sourceBytes && viewMode === "editor" ? (
             <div className="document-title">
               <span className="pdf-file-icon">PDF</span>
               <span className="document-title-text" title={fileName}>{fileName}</span>
@@ -1889,15 +1881,26 @@ export default function App() {
       </header>
 
       <main className="workspace">
-        {!sourceBytes ? (
+        {viewMode === "home" || !sourceBytes ? (
           <section className="welcome-screen">
             <div className="welcome-copy">
               <div className="eyebrow"><span className="eyebrow-dot" /> PRIVATE BY DESIGN</div>
               <h1>Your PDFs.<br /><span>Your space.</span></h1>
               <p>A calm, capable PDF workspace that stays right here on your device. No uploads, accounts, or cloud storage.</p>
-              <button className="button button-primary welcome-open" onClick={() => openInputRef.current?.click()}>
-                <FilePlus2 size={17} /> Open a PDF <ArrowRight size={16} />
-              </button>
+              <div className="welcome-actions">
+                <button className="button button-primary welcome-open" onClick={() => openInputRef.current?.click()}>
+                  <FilePlus2 size={17} /> Open a PDF <ArrowRight size={16} />
+                </button>
+                {sourceBytes && (
+                  <button
+                    type="button"
+                    className="welcome-resume"
+                    onClick={() => setViewMode("editor")}
+                  >
+                    <FileEdit size={17} /> Resume edit unsaved document <ArrowRight size={16} />
+                  </button>
+                )}
+              </div>
               <div className="welcome-footnote"><ShieldCheck size={15} /> Files stay on this device, always.</div>
             </div>
             <div className="welcome-art" aria-hidden="true">

@@ -55,6 +55,7 @@ import {
   useState,
 } from "react";
 import * as pdfjs from "pdfjs-dist";
+import { clearDraft, loadDraft, saveDraft } from "./lib/draft-storage";
 import { createPageItems, exportPdf, fileStem, mergePdfs, validatePdfFile } from "./lib/pdf";
 import {
   moveAnnotation,
@@ -1003,6 +1004,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [rightPanel, setRightPanel] = useState<"properties" | "tools">("properties");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [showRemoveModal, setShowRemoveModal] = useState(false);
   const [darkMode, setDarkMode] = useState(() => {
     if (typeof window === "undefined") return false;
     const saved = localStorage.getItem("theme");
@@ -1017,6 +1019,67 @@ export default function App() {
 
   const toggleDarkMode = () => setDarkMode((prev) => !prev);
   const [thumbnailDocument, setThumbnailDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
+
+  // Restore cached unsaved draft on initial mount
+  useEffect(() => {
+    let active = true;
+    void loadDraft().then(async (draft) => {
+      if (!active || !draft || !draft.sourceBytes) return;
+      try {
+        const doc = await pdfjs.getDocument({ data: draft.sourceBytes.slice() }).promise;
+        if (!active) {
+          void doc.destroy();
+          return;
+        }
+        setThumbnailDocument(doc);
+        setSourceBytes(draft.sourceBytes);
+        setFileName(draft.fileName);
+        setPages(draft.pages);
+        setAnnotations(draft.annotations);
+        setSelectedPageId(draft.selectedPageId ?? draft.pages[0]?.id ?? null);
+        setSelectedAnnotationId(draft.selectedAnnotationId);
+        editorStateRef.current = {
+          pages: draft.pages,
+          annotations: draft.annotations,
+          selectedPageId: draft.selectedPageId ?? draft.pages[0]?.id ?? null,
+          selectedAnnotationId: draft.selectedAnnotationId,
+        };
+        setViewMode("editor");
+      } catch (err) {
+        console.error("Could not restore cached draft", err);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-cache active unsaved edits to IndexedDB
+  useEffect(() => {
+    if (!sourceBytes || pages.length === 0) return;
+    const timer = window.setTimeout(() => {
+      void saveDraft({
+        sourceBytes,
+        fileName,
+        pages,
+        annotations,
+        selectedPageId,
+        selectedAnnotationId,
+        savedAt: Date.now(),
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [sourceBytes, fileName, pages, annotations, selectedPageId, selectedAnnotationId]);
+
+  // Handle Escape key to dismiss remove confirmation modal
+  useEffect(() => {
+    if (!showRemoveModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowRemoveModal(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showRemoveModal]);
   const openInputRef = useRef<HTMLInputElement>(null);
   const mergeInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1281,6 +1344,36 @@ export default function App() {
     setViewMode("home");
   }, []);
 
+  const confirmRemoveDocument = useCallback(async () => {
+    setShowRemoveModal(false);
+    await clearDraft();
+    setThumbnailDocument((prev) => {
+      if (prev) void prev.destroy();
+      return null;
+    });
+    setSourceBytes(null);
+    setFileName("");
+    setPages([]);
+    setAnnotations({});
+    editorStateRef.current = {
+      pages: [],
+      annotations: {},
+      selectedPageId: null,
+      selectedAnnotationId: null,
+    };
+    clearUndoHistory();
+    setSelectedPageId(null);
+    setSelectedAnnotationId(null);
+    textEditRef.current = null;
+    setEditingTextId(null);
+    setMovingTextId(null);
+    setTool("select");
+    setInspectorOpen(false);
+    setViewMode("home");
+    setNotice("Document removed.");
+    if (openInputRef.current) openInputRef.current.value = "";
+  }, []);
+
   const onOpenInput = (event: ChangeEvent<HTMLInputElement>) => void openFile(event.target.files?.[0]);
 
   const mergeFile = useCallback(async (file?: File) => {
@@ -1423,6 +1516,28 @@ export default function App() {
       link.click();
       URL.revokeObjectURL(url);
       setNotice(currentPageOnly ? "Current page downloaded as a PDF." : "Edited PDF downloaded to your device.");
+
+      if (!currentPageOnly) {
+        await clearDraft();
+        setThumbnailDocument((prev) => {
+          if (prev) void prev.destroy();
+          return null;
+        });
+        setSourceBytes(null);
+        setFileName("");
+        setPages([]);
+        setAnnotations({});
+        editorStateRef.current = {
+          pages: [],
+          annotations: {},
+          selectedPageId: null,
+          selectedAnnotationId: null,
+        };
+        clearUndoHistory();
+        setSelectedPageId(null);
+        setSelectedAnnotationId(null);
+        setViewMode("home");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this PDF.");
     }
@@ -1864,6 +1979,15 @@ export default function App() {
         <div className="topbar-actions">
           {sourceBytes && viewMode === "editor" && (
             <>
+              <button
+                type="button"
+                className="button button-remove-doc"
+                onClick={() => setShowRemoveModal(true)}
+                title="Remove this document"
+                aria-label="Remove this document"
+              >
+                <Trash2 size={15} /> Remove document
+              </button>
               <button className="button button-outline button-open" onClick={() => openInputRef.current?.click()}>
                 <Upload size={15} /> Open PDF
               </button>
@@ -2177,6 +2301,48 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {showRemoveModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setShowRemoveModal(false)}
+          role="presentation"
+        >
+          <div
+            className="modal-card"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="remove-dialog-title"
+          >
+            <div className="modal-header">
+              <div className="modal-icon-badge danger">
+                <Trash2 size={20} />
+              </div>
+              <div className="modal-title-group">
+                <h3 id="remove-dialog-title">Remove document?</h3>
+                <p>Are you sure you want to remove this document? Any unsaved edits will be permanently lost.</p>
+              </div>
+            </div>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="button button-outline"
+                onClick={() => setShowRemoveModal(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button button-danger"
+                onClick={() => void confirmRemoveDocument()}
+              >
+                <Trash2 size={15} /> Remove document
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <input ref={openInputRef} className="visually-hidden" type="file" accept=".pdf,application/pdf" onChange={onOpenInput} />
       <input ref={mergeInputRef} className="visually-hidden" type="file" accept=".pdf,application/pdf" onChange={onMergeInput} />

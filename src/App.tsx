@@ -176,6 +176,44 @@ function cloneSnapshot(snapshot: EditSnapshot): EditSnapshot {
   };
 }
 
+async function savePdfFile(bytes: Uint8Array, defaultName: string): Promise<boolean> {
+  if (typeof window !== "undefined" && "showSaveFilePicker" in window) {
+    try {
+      const handle = await (window as unknown as {
+        showSaveFilePicker: (options: {
+          suggestedName: string;
+          types: Array<{ description: string; accept: Record<string, string[]> }>;
+        }) => Promise<FileSystemFileHandle>;
+      }).showSaveFilePicker({
+        suggestedName: defaultName,
+        types: [
+          {
+            description: "PDF Document",
+            accept: { "application/pdf": [".pdf"] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(bytes as BlobPart);
+      await writable.close();
+      return true;
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return false;
+      }
+    }
+  }
+
+  const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement("a");
+  link.href = url;
+  link.download = defaultName;
+  link.click();
+  URL.revokeObjectURL(url);
+  return true;
+}
+
 const Viewer = memo(function Viewer({
   document,
   page,
@@ -1482,33 +1520,34 @@ export default function App() {
     }
   }, [documents, activeDocId, switchToTab]);
 
-  const saveDocumentTab = useCallback(async (docTab: DocumentTab, removeAfter = false) => {
+  const saveDocumentTab = useCallback(async (docTab: DocumentTab, removeAfter = false): Promise<boolean> => {
     try {
       const bytes = await exportPdf(docTab.sourceBytes, docTab.pages, docTab.annotations);
-      const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const link = window.document.createElement("a");
-      link.href = url;
-      link.download = `${fileStem(docTab.fileName)}-edited.pdf`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setNotice(`Saved ${docTab.fileName}`);
-
-      if (removeAfter) {
-        await closeAndRemoveTab(docTab.id);
+      const defaultName = `${fileStem(docTab.fileName)}-edited.pdf`;
+      const saved = await savePdfFile(bytes, defaultName);
+      if (saved) {
+        setNotice(`Saved ${docTab.fileName}`);
+        if (removeAfter) {
+          await closeAndRemoveTab(docTab.id);
+        }
+        return true;
       }
+      return false;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this PDF.");
+      return false;
     }
   }, [closeAndRemoveTab]);
 
   const saveAndReplaceWithPending = async (docToSave: DocumentTab) => {
     const file = pendingFile;
-    setShowLimitModal(false);
-    setPendingFile(null);
-    await saveDocumentTab(docToSave, true);
-    if (file) {
-      setTimeout(() => void openFile(file), 60);
+    const saved = await saveDocumentTab(docToSave, true);
+    if (saved) {
+      setShowLimitModal(false);
+      setPendingFile(null);
+      if (file) {
+        setTimeout(() => void openFile(file), 60);
+      }
     }
   };
 
@@ -1663,24 +1702,17 @@ export default function App() {
     try {
       const selected = currentPageOnly ? new Set([currentPage.id]) : undefined;
       const bytes = await exportPdf(sourceBytes, pages, annotations, selected);
-      const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const link = window.document.createElement("a");
-      link.href = url;
-      link.download = currentPageOnly
+      const defaultName = currentPageOnly
         ? `${fileStem(fileName)}-page-${currentPageIndex + 1}.pdf`
         : `${fileStem(fileName)}-edited.pdf`;
-      link.click();
-      URL.revokeObjectURL(url);
-      setNotice(currentPageOnly ? "Current page downloaded as a PDF." : "Edited PDF downloaded to your device.");
-
-      if (!currentPageOnly && activeDocId) {
-        await closeAndRemoveTab(activeDocId);
+      const saved = await savePdfFile(bytes, defaultName);
+      if (saved) {
+        setNotice(currentPageOnly ? "Current page downloaded as a PDF." : "Edited PDF saved to your device.");
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this PDF.");
     }
-  }, [annotations, currentPage, currentPageIndex, fileName, pages, sourceBytes, activeDocId, closeAndRemoveTab]);
+  }, [annotations, currentPage, currentPageIndex, fileName, pages, sourceBytes]);
 
   useEffect(() => {
     const scroller = stageScrollRef.current;

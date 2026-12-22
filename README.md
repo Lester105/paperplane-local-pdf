@@ -18,6 +18,9 @@
 ## 📌 Key Features
 
 - 🔒 **100% Client-Side Privacy** – No accounts, tracking, or cloud storage. Files are processed entirely in browser memory.
+- 📑 **Multi-Document Tabs (Up to 5 Open Files)** – Open, edit, and seamlessly switch between up to 5 concurrent PDF documents directly from the document tab bar.
+- 💾 **IndexedDB Session Draft Persistence** – Edits, page modifications, and annotations across all open tabs are automatically cached in local IndexedDB so work is safely preserved across page refreshes.
+- 🛡️ **Safe Native Save & Dialog Handling** – Uses the File System Access API (`showSaveFilePicker`) with graceful `AbortError` cancellation detection, ensuring documents are never discarded if the OS Save dialog is cancelled.
 - 📄 **Page Management & Merging** – Reorder, rotate in 90° increments, duplicate, and delete pages. Seamlessly merge additional PDF files into the working document.
 - ✏️ **Text Overlays & Inline Typography** – Add, edit, and move text overlays with standard PDF fonts (Helvetica, Times New Roman, Courier), custom font sizes, bold/italic styles, and a full color palette.
 - 🖍️ **Highlights & Freehand Pen** – Draw smooth vector ink with Ramer-Douglas-Peucker (RDP) curve simplification, adjustable stroke thickness/opacity, and highlight boxes with 8-handle resizing.
@@ -25,7 +28,7 @@
 - 🔒 **Fix Frame (Locking)** – Lock text, highlight, and image frames to protect them against accidental movement while keeping them easily selectable.
 - ⚡ **Precision Navigation & Virtualization** – Smooth Ctrl+scroll zoom, thumbnail navigation, and `IntersectionObserver` viewport virtualization for fast rendering of large documents.
 - ↩️ **Undo / Redo & Keyboard Shortcuts** – Complete state snapshot history (`Ctrl+Z` / `Ctrl+Y`), arrow-key nudging (1px fine / 10px Shift), `Delete`, and `Escape` support.
-- 🌓 **Dark Mode Support** – Built-in dark and light theme toggle with persistent styling.
+- 🌓 **Dark Mode Support** – Built-in dark and light theme toggle with persistent styling and dedicated high-contrast brand assets.
 - 💾 **Native Vector PDF Export** – Exports crisp vector strokes, typography, and embedded images directly into compliant PDF files.
 
 ---
@@ -37,6 +40,7 @@
 | **Frontend Framework** | React 18 & TypeScript |
 | **PDF Rendering** | PDF.js (bundled offline worker) |
 | **PDF Manipulation & Export** | pdf-lib |
+| **Local Storage** | IndexedDB (`draft-storage.ts`) |
 | **Icons** | Lucide React |
 | **Build & Bundling** | Vite (with custom manual chunk splitting) |
 | **Testing** | Vitest (`npm test`) |
@@ -83,16 +87,18 @@ npm run preview
 
 ```text
 ├── .github/workflows/       # GitHub Actions CI/CD for Pages deployment
-├── public/                  # Static assets & brand icons
+├── public/                  # Static assets & brand icons (light & dark headers)
 ├── src/
 │   ├── lib/
 │   │   ├── annotations.ts   # Geometry, bounds, drag, crop & RDP curve simplification
 │   │   ├── annotations.test.ts
+│   │   ├── draft-storage.ts # Multi-document IndexedDB caching and session restoration
+│   │   ├── draft-storage.test.ts
 │   │   ├── pdf.ts           # PDF loading, viewport transformation & export
 │   │   ├── pdf.test.ts
 │   │   ├── page-visibility.test.ts
 │   │   └── workflow-sequence.test.ts
-│   ├── App.tsx              # Main UI, state management & canvas renderer
+│   ├── App.tsx              # Main UI, tabs, dialogs, state & canvas renderer
 │   ├── types.ts             # Core TypeScript interfaces
 │   ├── styles.css           # UI styling & dark/light theme variables
 │   └── main.tsx             # React DOM entry point
@@ -105,5 +111,6 @@ npm run preview
 ## 🔒 Privacy & Operational Model
 
 - **No Remote Calls:** All rendering, annotation blending, and PDF generation happen in-memory via WebAssembly and JavaScript.
+- **Local-Only Draft Cache:** Unsaved drafts are stored in your browser's private IndexedDB database and never transmitted over any network.
 - **Non-Destructive Overlays:** Original PDF text and vector streams remain intact; annotations are layered on top upon export.
-- **Exporting:** Changes are only persisted when exported via **Save / Export PDF** through browser download.
+- **Exporting:** Changes are saved directly to your local file system via standard file picker dialogs.

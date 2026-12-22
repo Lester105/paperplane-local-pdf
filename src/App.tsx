@@ -1862,12 +1862,16 @@ export default function App() {
           ) : <span className="product-label">PDF studio</span>}
         </div>
         <div className="topbar-actions">
-          <button className="button button-outline button-open" onClick={() => openInputRef.current?.click()}>
-            <Upload size={15} /> Open PDF
-          </button>
-          <button className="button button-primary" disabled={!sourceBytes} onClick={() => void downloadPdf()}>
-            <Download size={15} /> Save PDF
-          </button>
+          {sourceBytes && viewMode === "editor" && (
+            <>
+              <button className="button button-outline button-open" onClick={() => openInputRef.current?.click()}>
+                <Upload size={15} /> Open PDF
+              </button>
+              <button className="button button-primary" disabled={!sourceBytes} onClick={() => void downloadPdf()}>
+                <Download size={15} /> Save PDF
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="theme-toggle-button"

@@ -23,6 +23,7 @@ import {
   Lock,
   LockOpen,
   LoaderCircle,
+  Moon,
   MousePointer2,
   MoveUpRight,
   PanelRight,
@@ -32,6 +33,7 @@ import {
   RotateCw,
   SendToBack,
   ShieldCheck,
+  Sun,
   Trash2,
   Type,
   Undo2,
@@ -979,6 +981,19 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [rightPanel, setRightPanel] = useState<"properties" | "tools">("properties");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const saved = localStorage.getItem("theme");
+    if (saved) return saved === "dark";
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", darkMode);
+    localStorage.setItem("theme", darkMode ? "dark" : "light");
+  }, [darkMode]);
+
+  const toggleDarkMode = () => setDarkMode((prev) => !prev);
   const [thumbnailDocument, setThumbnailDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
   const openInputRef = useRef<HTMLInputElement>(null);
   const mergeInputRef = useRef<HTMLInputElement>(null);
@@ -1765,29 +1780,20 @@ export default function App() {
           ) : <span className="product-label">PDF studio</span>}
         </div>
         <div className="topbar-actions">
-          <button
-            className="button button-outline undo-button"
-            disabled={undoCount === 0}
-            title="Undo last edit (Ctrl+Z)"
-            aria-label="Undo last edit"
-            onClick={undoEdit}
-          >
-            <Undo2 size={15} /> <span>Undo</span><kbd>Ctrl Z</kbd>
-          </button>
-          <button
-            className="button button-outline redo-button"
-            disabled={redoCount === 0}
-            title="Redo last undone edit (Ctrl+Y)"
-            aria-label="Redo last undone edit"
-            onClick={redoEdit}
-          >
-            <Redo2 size={15} /> <span>Redo</span><kbd>Ctrl Y</kbd>
-          </button>
           <button className="button button-outline button-open" onClick={() => openInputRef.current?.click()}>
             <Upload size={15} /> Open PDF
           </button>
           <button className="button button-primary" disabled={!sourceBytes} onClick={() => void downloadPdf()}>
             <Download size={15} /> Save PDF
+          </button>
+          <button
+            type="button"
+            className="theme-toggle-button"
+            onClick={toggleDarkMode}
+            title={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {darkMode ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </div>
       </header>
@@ -1868,6 +1874,25 @@ export default function App() {
                   </button>
                   <button className="tool-button" onClick={() => { setMovingTextId(null); imageInputRef.current?.click(); }} title="Add picture">
                     <ImagePlus size={16} /><span>Picture</span>
+                  </button>
+                  <span className="toolbar-separator" />
+                  <button
+                    className="button button-outline undo-button"
+                    disabled={undoCount === 0}
+                    title="Undo last edit (Ctrl+Z)"
+                    aria-label="Undo last edit"
+                    onClick={undoEdit}
+                  >
+                    <Undo2 size={15} /> <span>Undo</span><kbd>Ctrl Z</kbd>
+                  </button>
+                  <button
+                    className="button button-outline redo-button"
+                    disabled={redoCount === 0}
+                    title="Redo last undone edit (Ctrl+Y)"
+                    aria-label="Redo last undone edit"
+                    onClick={redoEdit}
+                  >
+                    <Redo2 size={15} /> <span>Redo</span><kbd>Ctrl Y</kbd>
                   </button>
                 </div>
                 <div className="toolbar-right">

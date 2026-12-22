@@ -1273,6 +1273,34 @@ export default function App() {
     }
   }, []);
 
+  const goHome = useCallback(() => {
+    setThumbnailDocument((prev) => {
+      if (prev) void prev.destroy();
+      return null;
+    });
+    setSourceBytes(null);
+    setFileName("");
+    setPages([]);
+    setAnnotations({});
+    editorStateRef.current = {
+      pages: [],
+      annotations: {},
+      selectedPageId: null,
+      selectedAnnotationId: null,
+    };
+    clearUndoHistory();
+    setSelectedPageId(null);
+    setSelectedAnnotationId(null);
+    textEditRef.current = null;
+    setEditingTextId(null);
+    setMovingTextId(null);
+    setTool("select");
+    setInspectorOpen(false);
+    setError("");
+    setNotice("");
+    if (openInputRef.current) openInputRef.current.value = "";
+  }, []);
+
   const onOpenInput = (event: ChangeEvent<HTMLInputElement>) => void openFile(event.target.files?.[0]);
 
   const mergeFile = useCallback(async (file?: File) => {
@@ -1819,7 +1847,19 @@ export default function App() {
     <div className="app-shell" onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
       <header className="topbar">
         <div className="brand-group">
-          <img className="brand-logo" src={`${import.meta.env.BASE_URL}paperplane-logo-header.png`} alt="Paperplane" />
+          <button
+            type="button"
+            className="brand-button"
+            onClick={goHome}
+            title="Go to home"
+            aria-label="Paperplane — Go to home"
+          >
+            <img
+              className="brand-logo"
+              src={`${import.meta.env.BASE_URL}${darkMode ? "paperplane-logo-header-dark.png" : "paperplane-logo-header.png"}`}
+              alt="Paperplane"
+            />
+          </button>
           <span className="brand-divider" />
           {sourceBytes ? (
             <div className="document-title">

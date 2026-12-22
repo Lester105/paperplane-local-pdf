@@ -67,6 +67,28 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   align-items: center;
 }
 .brand-group { min-width: 0; gap: 11px; }
+.brand-button {
+  display: inline-flex;
+  align-items: center;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  border-radius: 6px;
+  outline: none;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.brand-button:hover {
+  opacity: 0.82;
+}
+.brand-button:active {
+  transform: scale(0.97);
+}
+.brand-button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
 .brand-logo { display: block; height: 28px; width: auto; flex: none; }
 .brand-divider { width: 1px; height: 21px; margin: 0 5px; background: #e7e9ed; }
 .product-label { color: #858b96; font-size: 12px; }

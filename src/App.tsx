@@ -1032,12 +1032,17 @@ export default function App() {
 
   const toggleDarkMode = () => setDarkMode((prev) => !prev);
   const [thumbnailDocument, setThumbnailDocument] = useState<pdfjs.PDFDocumentProxy | null>(null);
+  const isInitialLoadDoneRef = useRef(false);
 
   // Restore cached unsaved multi-document drafts on initial mount
   useEffect(() => {
     let active = true;
     void loadMultiDraft().then(async (multi) => {
-      if (!active || !multi || multi.documents.length === 0) return;
+      if (!active) return;
+      if (!multi || multi.documents.length === 0) {
+        isInitialLoadDoneRef.current = true;
+        return;
+      }
       try {
         const activeDoc = multi.documents.find((d) => d.id === multi.activeDocumentId) ?? multi.documents[0];
         const doc = await pdfjs.getDocument({ data: activeDoc.sourceBytes.slice() }).promise;
@@ -1064,6 +1069,8 @@ export default function App() {
         setViewMode("editor");
       } catch (err) {
         console.error("Could not restore cached draft", err);
+      } finally {
+        isInitialLoadDoneRef.current = true;
       }
     });
     return () => {
@@ -1095,6 +1102,7 @@ export default function App() {
 
   // Auto-cache all active unsaved documents to IndexedDB
   useEffect(() => {
+    if (!isInitialLoadDoneRef.current) return;
     if (documents.length === 0) {
       void clearMultiDraft();
       return;
@@ -1105,7 +1113,7 @@ export default function App() {
         activeDocumentId: activeDocId,
         savedAt: Date.now(),
       });
-    }, 300);
+    }, 200);
     return () => window.clearTimeout(timer);
   }, [documents, activeDocId]);
 

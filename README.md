@@ -1,91 +1,109 @@
-
 <h1 align="center">✈️ Paperplane — Local PDF Studio</h1>
 
 <p align="center">
   <a href="https://vitejs.dev/"><img src="https://img.shields.io/badge/Vite-Build%20Tool-646CFF?logo=vite&logoColor=white" alt="Vite"></a>
   <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.x-3178C6?logo=typescript&logoColor=white" alt="TypeScript"></a>
   <a href="https://mozilla.github.io/pdf.js/"><img src="https://img.shields.io/badge/PDF.js-Rendering-FF6B6B" alt="PDF.js"></a>
+  <a href="https://pdf-lib.js.org/"><img src="https://img.shields.io/badge/pdf--lib-Manipulation-red" alt="pdf-lib"></a>
   <a href="https://pages.github.com/"><img src="https://img.shields.io/badge/GitHub%20Pages-Deployed-222222?logo=github&logoColor=white" alt="GitHub Pages"></a>
   <img src="https://img.shields.io/badge/status-active-brightgreen" alt="Status">
 </p>
 
 <p align="center">
-  A small, <b>local-only</b> PDF editor. It has no account, backend, analytics, cloud storage, or remote runtime assets. Opened PDFs and edits remain in the active tab's memory and are not saved automatically.
+  A fast, privacy-focused, <b>100% local-only</b> PDF editor running entirely in the browser. Zero server uploads, zero telemetry, and zero third-party cloud dependencies. Your documents never leave your device.
 </p>
 
-## 📌 What It Does
+---
 
-- **Local-Only Privacy** – No files are uploaded, sent, or stored remotely. Your working PDF and edits stay in tab memory. Closing or reloading the tab discards unexported changes.
-- **Open & Validate** – Open PDF files with validation (extension, signature, non-empty, under 100 MB).
-- **Navigation & Viewing** – Scroll through pages with a page counter and thumbnail selection that follow the most visible page; zoom and jump between pages.
-- **Text Overlays** – Add and edit text overlays with Helvetica, Times New Roman, or Courier, including size, color, bold, and italic options.
-- **Annotations** – Add freehand pen marks and highlights with preset/custom colors. Adjust ink width and opacity, drag to move, and drag handles to resize.
-- **Page Management** – Rotate, reorder, duplicate, and delete pages; merge another PDF at the end.
-- **Export & Download** – Export the edited document or download the current page as a separate PDF.
+## 📌 Key Features
 
-## 🛠️ Tech Stack & Frameworks
+- 🔒 **100% Client-Side Privacy** – No accounts, tracking, or cloud storage. Files are processed entirely in browser memory.
+- 📄 **Page Management & Merging** – Reorder, rotate in 90° increments, duplicate, and delete pages. Seamlessly merge additional PDF files into the working document.
+- ✏️ **Text Overlays & Inline Typography** – Add, edit, and move text overlays with standard PDF fonts (Helvetica, Times New Roman, Courier), custom font sizes, bold/italic styles, and a full color palette.
+- 🖍️ **Highlights & Freehand Pen** – Draw smooth vector ink with Ramer-Douglas-Peucker (RDP) curve simplification, adjustable stroke thickness/opacity, and highlight boxes with 8-handle resizing.
+- 🖼️ **Picture / Stamp Annotations** – Place image overlays with front and back (watermark) layering, aspect ratio constraints, crop handles, and automatic memory downscaling.
+- 🔒 **Fix Frame (Locking)** – Lock text, highlight, and image frames to protect them against accidental movement while keeping them easily selectable.
+- ⚡ **Precision Navigation & Virtualization** – Smooth Ctrl+scroll zoom, thumbnail navigation, and `IntersectionObserver` viewport virtualization for fast rendering of large documents.
+- ↩️ **Undo / Redo & Keyboard Shortcuts** – Complete state snapshot history (`Ctrl+Z` / `Ctrl+Y`), arrow-key nudging (1px fine / 10px Shift), `Delete`, and `Escape` support.
+- 🌓 **Dark Mode Support** – Built-in dark and light theme toggle with persistent styling.
+- 💾 **Native Vector PDF Export** – Exports crisp vector strokes, typography, and embedded images directly into compliant PDF files.
 
-| Layer | Tool / Framework |
+---
+
+## 🛠️ Tech Stack
+
+| Layer | Technology |
 |---|---|
-| **Build Tool** | Vite |
-| **Language** | TypeScript |
-| **PDF Engine** | PDF.js (bundled worker, no CDN) |
+| **Frontend Framework** | React 18 & TypeScript |
+| **PDF Rendering** | PDF.js (bundled offline worker) |
+| **PDF Manipulation & Export** | pdf-lib |
+| **Icons** | Lucide React |
+| **Build & Bundling** | Vite (with custom manual chunk splitting) |
+| **Testing** | Vitest (`npm test`) |
 | **Deployment** | GitHub Actions → GitHub Pages |
-| **Testing** | Focused editor tests via `npm test` |
-| **Runtime** | 100% client-side (no backend/server required) |
+
+---
 
 ## 🚀 Getting Started
 
 ### Prerequisites
 
-No backend required—just Node.js.
+Node.js (v18+ recommended).
 
 ```bash
-# 1. Install dependencies
+# 1. Clone repository
+git clone https://github.com/Lester105/paperplane-local-pdf.git
+cd paperplane-local-pdf
+
+# 2. Install dependencies
 npm install
 
-# 2. Start the development server
+# 3. Start development server
 npm run dev
 ```
 
-Open the localhost URL printed by Vite (by default `http://127.0.0.1:5173`).
+Open the printed localhost URL (e.g. `http://127.0.0.1:5173` or `http://127.0.0.1:5174`).
 
-### Production Build
+### Production Build & Test
 
 ```bash
-# Build static files
+# Run unit and integration test suites
+npm run test
+
+# Build static production bundle
 npm run build
 
-# Preview the production build locally
+# Preview production build locally
 npm run preview
 ```
 
-The generated static files are in `dist/`; the app only needs a local web server to serve them. Runtime JavaScript, the PDF.js worker, and styles are bundled with the app—there are no CDN requests.
+---
 
 ## 📁 Project Structure
 
 ```text
-├── .github/workflows/       # GitHub Actions for Pages deployment
-├── src/                     # Application source code (TypeScript)
-├── index.html               # Entry HTML
-├── vite.config.ts           # Vite configuration
-├── tsconfig.json            # TypeScript root config
-├── tsconfig.app.json        # App-specific TS config
-├── tsconfig.node.json       # Node-specific TS config
-├── package.json             # Dependencies and scripts
-└── dist/                    # Generated static build (after npm run build)
+├── .github/workflows/       # GitHub Actions CI/CD for Pages deployment
+├── public/                  # Static assets & brand icons
+├── src/
+│   ├── lib/
+│   │   ├── annotations.ts   # Geometry, bounds, drag, crop & RDP curve simplification
+│   │   ├── annotations.test.ts
+│   │   ├── pdf.ts           # PDF loading, viewport transformation & export
+│   │   ├── pdf.test.ts
+│   │   ├── page-visibility.test.ts
+│   │   └── workflow-sequence.test.ts
+│   ├── App.tsx              # Main UI, state management & canvas renderer
+│   ├── types.ts             # Core TypeScript interfaces
+│   ├── styles.css           # UI styling & dark/light theme variables
+│   └── main.tsx             # React DOM entry point
+├── vite.config.ts           # Vite build & chunk configuration
+└── package.json             # Scripts & dependencies
 ```
 
-## 🔒 Editing & Privacy Notes
+---
 
-- Text added in Paperplane is an **editable overlay** in the current in-memory document and is written into the exported PDF.
-- The original text already inside a PDF is **not** edited or reflowed; it remains as-is.
-- Replacing embedded fonts throughout arbitrary PDFs is not reliably supported by this MVP.
-- Added text uses the three bundled PDF standard fonts, not every font installed on the computer.
-- The app **does not send or automatically store files anywhere**. Use **Export PDF** to save a copy through the browser's normal download flow.
+## 🔒 Privacy & Operational Model
 
-## 💡 Use Cases
-
-- Quick, private PDF annotations without uploading sensitive documents to a cloud service.
-- Lightweight text overlays and highlights on documents locally.
-- A privacy-first alternative to online PDF editors.
+- **No Remote Calls:** All rendering, annotation blending, and PDF generation happen in-memory via WebAssembly and JavaScript.
+- **Non-Destructive Overlays:** Original PDF text and vector streams remain intact; annotations are layered on top upon export.
+- **Exporting:** Changes are only persisted when exported via **Save / Export PDF** through browser download.

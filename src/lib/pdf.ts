@@ -3,13 +3,21 @@ import {
   closePath,
   degrees,
   endPath,
+  LineCapStyle,
+  LineJoinStyle,
   lineTo,
   moveTo,
   PDFDocument,
+  type PDFImage,
   popGraphicsState,
   pushGraphicsState,
   rgb,
+  setLineCap,
+  setLineJoin,
+  setLineWidth,
+  setStrokingRgbColor,
   StandardFonts,
+  stroke,
   type PDFFont,
 } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
@@ -80,8 +88,32 @@ function parseHexColor(value: string) {
   );
 }
 
+interface PdfViewport {
+  width: number;
+  height: number;
+  convertToPdfPoint: (x: number, y: number) => [number, number];
+}
+
+function createPdfViewport(pageWidth: number, pageHeight: number, rotation: number): PdfViewport {
+  const rot = ((rotation % 360) + 360) % 360;
+  const isSideways = rot === 90 || rot === 270;
+  const viewWidth = isSideways ? pageHeight : pageWidth;
+  const viewHeight = isSideways ? pageWidth : pageHeight;
+
+  return {
+    width: viewWidth,
+    height: viewHeight,
+    convertToPdfPoint(x: number, y: number): [number, number] {
+      if (rot === 0) return [x, pageHeight - y];
+      if (rot === 90) return [y, x];
+      if (rot === 180) return [pageWidth - x, y];
+      return [pageWidth - y, pageHeight - x];
+    },
+  };
+}
+
 function toPdfPoint(
-  viewport: pdfjs.PageViewport,
+  viewport: PdfViewport,
   x: number,
   y: number,
 ): { x: number; y: number } {
@@ -92,19 +124,31 @@ function toPdfPoint(
 type OutputPage = ReturnType<PDFDocument["getPages"]>[number];
 
 function dataUrlToBytes(dataUrl: string): Uint8Array {
-  const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  const comma = dataUrl.indexOf(",");
+  const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const binary = atob(base64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 async function drawImageAnnotation(
   annotation: ImageAnnotation,
   page: OutputPage,
-  viewport: pdfjs.PageViewport,
+  viewport: PdfViewport,
   pdfDocument: PDFDocument,
+  imageCache: Record<string, PDFImage>,
   backIndex?: number,
 ): Promise<void> {
-  const bytes = dataUrlToBytes(annotation.dataUrl);
-  const image = annotation.format === "png" ? await pdfDocument.embedPng(bytes) : await pdfDocument.embedJpg(bytes);
+  let image = imageCache[annotation.dataUrl];
+  if (!image) {
+    const bytes = dataUrlToBytes(annotation.dataUrl);
+    image = annotation.format === "png" ? await pdfDocument.embedPng(bytes) : await pdfDocument.embedJpg(bytes);
+    imageCache[annotation.dataUrl] = image;
+  }
   const crop = annotation.crop ?? { left: 0, top: 0, right: 0, bottom: 0 };
   // The visible frame (after cropping) and the uncropped picture that sits behind it.
   const frameLeft = annotation.x * viewport.width;
@@ -160,7 +204,7 @@ async function drawImageAnnotation(
 async function applyAnnotation(
   annotation: Exclude<Annotation, ImageAnnotation>,
   page: OutputPage,
-  viewport: pdfjs.PageViewport,
+  viewport: PdfViewport,
   fontCache: Partial<Record<string, PDFFont>>,
   pdfDocument: PDFDocument,
 ): Promise<void> {
@@ -215,16 +259,22 @@ async function applyAnnotation(
     return;
   }
 
-  for (let index = 1; index < annotation.points.length; index += 1) {
-    const from = annotation.points[index - 1];
-    const to = annotation.points[index];
-    page.drawLine({
-      start: toPdfPoint(viewport, from.x * viewport.width, from.y * viewport.height),
-      end: toPdfPoint(viewport, to.x * viewport.width, to.y * viewport.height),
-      color,
-      thickness: annotation.thickness,
-      opacity: annotation.opacity ?? 0.88,
-    });
+  if (annotation.type === "pen" && annotation.points.length > 0) {
+    const ops: ReturnType<typeof pushGraphicsState>[] = [
+      pushGraphicsState(),
+      setStrokingRgbColor(color.red, color.green, color.blue),
+      setLineWidth(annotation.thickness),
+      setLineCap(LineCapStyle.Round),
+      setLineJoin(LineJoinStyle.Round),
+    ];
+    const startPt = toPdfPoint(viewport, annotation.points[0].x * viewport.width, annotation.points[0].y * viewport.height);
+    ops.push(moveTo(startPt.x, startPt.y));
+    for (let index = 1; index < annotation.points.length; index += 1) {
+      const pt = toPdfPoint(viewport, annotation.points[index].x * viewport.width, annotation.points[index].y * viewport.height);
+      ops.push(lineTo(pt.x, pt.y));
+    }
+    ops.push(stroke(), popGraphicsState());
+    page.pushOperators(...ops);
   }
 }
 
@@ -234,43 +284,40 @@ export async function exportPdf(
   annotations: AnnotationMap,
   selectedPageIds?: Set<string>,
 ): Promise<Uint8Array> {
-  const source = await PDFDocument.load(sourceBytes.slice());
-  const renderer = await pdfjs.getDocument({ data: sourceBytes.slice() }).promise;
+  const source = await PDFDocument.load(sourceBytes);
   const output = await PDFDocument.create();
   const chosenPages = pages.filter((page) => !selectedPageIds || selectedPageIds.has(page.id));
   const sourceIndices = chosenPages.map((page) => page.sourceIndex);
   const copiedPages = await output.copyPages(source, sourceIndices);
   const fontCache: Partial<Record<string, PDFFont>> = {};
+  const imageCache: Record<string, PDFImage> = {};
 
-  try {
-    for (let index = 0; index < copiedPages.length; index += 1) {
-      const modelPage = chosenPages[index];
+  for (let index = 0; index < copiedPages.length; index += 1) {
+    const modelPage = chosenPages[index];
+    const outputPage = output.addPage(copiedPages[index]);
+    const baseRotation = outputPage.getRotation().angle;
+    const totalRotation = ((baseRotation + modelPage.rotation) % 360 + 360) % 360;
+    outputPage.setRotation(degrees(totalRotation));
 
-      const outputPage = output.addPage(copiedPages[index]);
-      const pageProxy = await renderer.getPage(modelPage.sourceIndex + 1);
-      const rotation = ((pageProxy.rotate + modelPage.rotation) % 360 + 360) % 360;
-      outputPage.setRotation(degrees(rotation));
-      const viewport = pageProxy.getViewport({ scale: 1, rotation });
-      const pageAnnotations = annotations[modelPage.id] ?? [];
-      let backCount = 0;
-      for (const annotation of pageAnnotations) {
-        if (annotation.type === "image" && annotation.layer === "back") {
-          await drawImageAnnotation(annotation, outputPage, viewport, output, backCount);
-          backCount += 1;
-        }
-      }
-      for (const annotation of pageAnnotations) {
-        if (annotation.type === "image") {
-          if (annotation.layer === "front") await drawImageAnnotation(annotation, outputPage, viewport, output);
-        } else {
-          await applyAnnotation(annotation, outputPage, viewport, fontCache, output);
-        }
+    const pageSize = outputPage.getSize();
+    const viewport = createPdfViewport(pageSize.width, pageSize.height, totalRotation);
+    const pageAnnotations = annotations[modelPage.id] ?? [];
+    let backCount = 0;
+    for (const annotation of pageAnnotations) {
+      if (annotation.type === "image" && annotation.layer === "back") {
+        await drawImageAnnotation(annotation, outputPage, viewport, output, imageCache, backCount);
+        backCount += 1;
       }
     }
-    return await output.save();
-  } finally {
-    await renderer.destroy();
+    for (const annotation of pageAnnotations) {
+      if (annotation.type === "image") {
+        if (annotation.layer === "front") await drawImageAnnotation(annotation, outputPage, viewport, output, imageCache);
+      } else {
+        await applyAnnotation(annotation, outputPage, viewport, fontCache, output);
+      }
+    }
   }
+  return await output.save();
 }
 
 export async function mergePdfs(first: Uint8Array, second: Uint8Array): Promise<Uint8Array> {

@@ -43,6 +43,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import {
+  memo,
   type ChangeEvent,
   type DragEvent,
   type PointerEvent,
@@ -52,7 +53,7 @@ import {
   useState,
 } from "react";
 import * as pdfjs from "pdfjs-dist";
-import { createPageItems, exportPdf, fileStem, mergePdfs, readPdfPageCount, validatePdfFile } from "./lib/pdf";
+import { createPageItems, exportPdf, fileStem, mergePdfs, validatePdfFile } from "./lib/pdf";
 import {
   moveAnnotation,
   isAnnotationDrag,
@@ -61,6 +62,7 @@ import {
   resizeHighlightAnnotation,
   resizeImageAnnotation,
   resizeTextAnnotation,
+  simplifyPoints,
   type HighlightResizeHandle,
 } from "./lib/annotations";
 import { findMostVisiblePage } from "./lib/page-visibility";
@@ -117,6 +119,7 @@ type EditSnapshot = {
 };
 
 const EMPTY_ANNOTATIONS: AnnotationMap = {};
+const EMPTY_ARRAY: Annotation[] = [];
 const FONT_SIZE_MIN = 8;
 const FONT_SIZE_MAX = 48;
 const STANDARD_COLORS = ["#c00000", "#ff0000", "#ffc000", "#ffff00", "#92d050", "#00b050", "#00b0f0", "#0070c0", "#002060", "#7030a0"];
@@ -157,21 +160,14 @@ function getPageLabel(index: number, total: number): string {
 
 function cloneSnapshot(snapshot: EditSnapshot): EditSnapshot {
   return {
-    pages: snapshot.pages.map((page) => ({ ...page })),
-    annotations: Object.fromEntries(
-      Object.entries(snapshot.annotations).map(([pageId, items]) => [
-        pageId,
-        items.map((item) => item.type === "pen"
-          ? { ...item, points: item.points.map((point) => ({ ...point })) }
-          : { ...item }),
-      ]),
-    ),
+    pages: [...snapshot.pages],
+    annotations: { ...snapshot.annotations },
     selectedPageId: snapshot.selectedPageId,
     selectedAnnotationId: snapshot.selectedAnnotationId,
   };
 }
 
-function Viewer({
+const Viewer = memo(function Viewer({
   document,
   page,
   annotations,
@@ -205,26 +201,26 @@ function Viewer({
   annotations: Annotation[];
   zoom: number;
   tool: ToolMode;
-  onPlaceAnnotation: (point: Point) => void;
-  onHighlightStart: (point: Point) => string;
-  onHighlightDrag: (id: string, start: Point, end: Point) => void;
+  onPlaceAnnotation: (pageId: string, point: Point) => void;
+  onHighlightStart: (pageId: string, point: Point) => string;
+  onHighlightDrag: (pageId: string, id: string, start: Point, end: Point) => void;
   onHighlightEnd: () => void;
-  onSelectAnnotation: (id: string) => void;
+  onSelectAnnotation: (pageId: string, id: string) => void;
   editingTextId: string | null;
-  onStartTextEditing: (id: string) => void;
-  onTextChange: (id: string, text: string) => void;
+  onStartTextEditing: (pageId: string, id: string) => void;
+  onTextChange: (pageId: string, id: string, text: string) => void;
   onFinishTextEditing: (id: string) => void;
-  onAnnotationDragStart: (id: string, point: Point) => void;
-  onAnnotationDrag: (id: string, point: Point, shiftKey: boolean) => void;
+  onAnnotationDragStart: (pageId: string, id: string, point: Point) => void;
+  onAnnotationDrag: (pageId: string, id: string, point: Point, shiftKey: boolean) => void;
   onAnnotationDragEnd: (id: string) => void;
   movingTextId: string | null;
-  onHighlightResizeStart: (id: string, point: Point, handle: HighlightHandle) => void;
+  onHighlightResizeStart: (pageId: string, id: string, point: Point, handle: HighlightHandle) => void;
   onHighlightResize: (id: string, point: Point) => void;
   onHighlightResizeEnd: (id: string) => void;
-  onTextResizeStart: (id: string, point: Point, handle: HighlightHandle, bounds: ResizeBounds) => void;
+  onTextResizeStart: (pageId: string, id: string, point: Point, handle: HighlightHandle, bounds: ResizeBounds) => void;
   onTextResize: (id: string, point: Point) => void;
   onTextResizeEnd: (id: string) => void;
-  onPenCommit: (points: Point[]) => void;
+  onPenCommit: (pageId: string, points: Point[]) => void;
   selectedAnnotationId: string | null;
   onRenderError: (message: string) => void;
 }) {
@@ -235,6 +231,7 @@ function Viewer({
   const [rendering, setRendering] = useState(false);
   const [inRange, setInRange] = useState(false);
   const [penPreview, setPenPreview] = useState<Point[] | null>(null);
+  const [renderedZoom, setRenderedZoom] = useState(zoom);
   const highlightDrag = useRef<{ id: string; start: Point } | null>(null);
   const annotationDrag = useRef<{
     id: string;
@@ -245,6 +242,14 @@ function Viewer({
     pending: { point: Point; shiftKey: boolean } | null;
   } | null>(null);
   const suppressTextClickRef = useRef<{ id: string; timer: number } | null>(null);
+
+  // Debounce canvas re-rendering during rapid zoom gestures (e.g. Ctrl+scroll)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setRenderedZoom(zoom);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [zoom]);
 
   useEffect(() => {
     const shell = shellRef.current;
@@ -268,6 +273,26 @@ function Viewer({
     textEditorRef.current.setSelectionRange(length, length);
   }, [editingTextId]);
 
+  // Keep displayed canvas style and layout size instantly updated on zoom
+  useEffect(() => {
+    if (!document) return;
+    let active = true;
+    document.getPage(page.sourceIndex + 1).then((pdfPage) => {
+      if (!active) return;
+      const rotation = ((pdfPage.rotate + page.rotation) % 360 + 360) % 360;
+      const displayViewport = pdfPage.getViewport({ scale: zoom, rotation });
+      setSize({ width: displayViewport.width, height: displayViewport.height });
+      if (canvasRef.current) {
+        canvasRef.current.style.width = `${displayViewport.width}px`;
+        canvasRef.current.style.height = `${displayViewport.height}px`;
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [document, page.sourceIndex, page.rotation, zoom]);
+
+  // Rasterize canvas only when page is in range and zoom gesture settles
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!document || !canvas) return;
@@ -279,23 +304,17 @@ function Viewer({
       canvas.width = 0;
       canvas.height = 0;
       setRendering(false);
+      return;
     }
     document
       .getPage(page.sourceIndex + 1)
       .then((pdfPage) => {
         if (!active) return;
         const rotation = ((pdfPage.rotate + page.rotation) % 360 + 360) % 360;
-        const viewport = pdfPage.getViewport({ scale: zoom, rotation });
-        setSize({ width: viewport.width, height: viewport.height });
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        if (!inRange) {
-          setRendering(false);
-          return;
-        }
+        const viewport = pdfPage.getViewport({ scale: renderedZoom, rotation });
         const context = canvas.getContext("2d");
         if (!context) throw new Error("This browser could not create a PDF canvas.");
-        const outputScale = window.devicePixelRatio || 1;
+        const outputScale = Math.min(window.devicePixelRatio || 1, 2);
         canvas.width = Math.ceil(viewport.width * outputScale);
         canvas.height = Math.ceil(viewport.height * outputScale);
         renderTask = pdfPage.render({
@@ -318,7 +337,7 @@ function Viewer({
       active = false;
       renderTask?.cancel();
     };
-  }, [document, page.sourceIndex, page.rotation, zoom, inRange, onRenderError]);
+  }, [document, page.sourceIndex, page.rotation, renderedZoom, inRange, onRenderError]);
 
   const getPoint = (event: PointerEvent<HTMLDivElement>): Point => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -333,7 +352,7 @@ function Viewer({
       event.currentTarget.setPointerCapture(event.pointerId);
       const point = getPoint(event);
       const start = { x: Math.min(point.x, 0.98), y: Math.min(point.y, 0.965) };
-      highlightDrag.current = { id: onHighlightStart(start), start };
+      highlightDrag.current = { id: onHighlightStart(page.id, start), start };
       return;
     }
     if (tool !== "draw") return;
@@ -343,7 +362,7 @@ function Viewer({
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (highlightDrag.current) {
-      onHighlightDrag(highlightDrag.current.id, highlightDrag.current.start, getPoint(event));
+      onHighlightDrag(page.id, highlightDrag.current.id, highlightDrag.current.start, getPoint(event));
       return;
     }
     if (annotationDrag.current) {
@@ -364,7 +383,7 @@ function Viewer({
           drag.frame = null;
           const pending = drag.pending;
           drag.pending = null;
-          if (pending && annotationDrag.current === drag) onAnnotationDrag(drag.id, pending.point, pending.shiftKey);
+          if (pending && annotationDrag.current === drag) onAnnotationDrag(page.id, drag.id, pending.point, pending.shiftKey);
         });
       }
       return;
@@ -387,7 +406,7 @@ function Viewer({
         drag.frame = null;
       }
       if (drag.pending) {
-        onAnnotationDrag(drag.id, drag.pending.point, drag.pending.shiftKey);
+        onAnnotationDrag(page.id, drag.id, drag.pending.point, drag.pending.shiftKey);
         drag.pending = null;
       }
       onAnnotationDragEnd(drag.id);
@@ -401,7 +420,7 @@ function Viewer({
       suppressTextClickRef.current = { id, timer };
     }
     annotationDrag.current = null;
-    if (penPreview && penPreview.length > 1) onPenCommit(penPreview);
+    if (penPreview && penPreview.length > 1) onPenCommit(page.id, penPreview);
     setPenPreview(null);
   };
 
@@ -426,7 +445,7 @@ function Viewer({
     if (!layer) return;
     // A fixed frame can still be selected, but never moved.
     if (annotations.find((item) => item.id === id)?.locked) {
-      onSelectAnnotation(id);
+      onSelectAnnotation(page.id, id);
       return;
     }
     layer.setPointerCapture(event.pointerId);
@@ -436,8 +455,8 @@ function Viewer({
       y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
     };
     annotationDrag.current = { id, start: point, moved: false, rect, frame: null, pending: null };
-    onSelectAnnotation(id);
-    onAnnotationDragStart(id, point);
+    onSelectAnnotation(page.id, id);
+    onAnnotationDragStart(page.id, id, point);
   };
 
   const shouldStartTextEditing = (id: string) => {
@@ -482,13 +501,13 @@ function Viewer({
               if (textAnnotationElement) {
                 const annotationId = textAnnotationElement.dataset.textAnnotationId;
                 if (annotationId) {
-                  onSelectAnnotation(annotationId);
+                  onSelectAnnotation(page.id, annotationId);
                   const target = event.target instanceof Element ? event.target : null;
                   if (target?.closest(".annotation-resize-handle")) return;
                   if (tool === "text"
                     && target?.closest(".text-annotation-content")
                     && shouldStartTextEditing(annotationId)) {
-                    onStartTextEditing(annotationId);
+                    onStartTextEditing(page.id, annotationId);
                   }
                 }
                 return;
@@ -498,7 +517,7 @@ function Viewer({
                 return;
               }
               const rect = event.currentTarget.getBoundingClientRect();
-              onPlaceAnnotation({
+              onPlaceAnnotation(page.id, {
                 x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
                 y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
               });
@@ -518,9 +537,9 @@ function Viewer({
               if (!annotationId || !textContent
                 || target?.closest(".annotation-resize-handle")
                 || target?.closest(".inline-text-editor")) return;
-              onSelectAnnotation(annotationId);
+              onSelectAnnotation(page.id, annotationId);
               if (tool === "select" && shouldStartTextEditing(annotationId)) {
-                onStartTextEditing(annotationId);
+                onStartTextEditing(page.id, annotationId);
               }
             }}
             onPointerDown={handlePointerDown}
@@ -556,26 +575,26 @@ function Viewer({
                     }}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onSelectAnnotation(annotation.id);
+                      onSelectAnnotation(page.id, annotation.id);
                       const target = event.target instanceof Element ? event.target : null;
                       if (tool === "text"
                         && target?.closest(".text-annotation-content")
                         && !target.closest(".annotation-resize-handle")
                         && shouldStartTextEditing(annotation.id)) {
-                        onStartTextEditing(annotation.id);
+                        onStartTextEditing(page.id, annotation.id);
                       }
                     }}
                     onDoubleClick={(event) => {
                       event.stopPropagation();
                       const target = event.target instanceof Element ? event.target : null;
                       if (target?.closest(".annotation-resize-handle") || target?.closest(".inline-text-editor")) return;
-                      onSelectAnnotation(annotation.id);
+                      onSelectAnnotation(page.id, annotation.id);
                       if (tool === "select"
                         && target?.closest(".text-annotation-content")
                         && !target.closest(".annotation-resize-handle")
                         && !target.closest(".inline-text-editor")
                         && shouldStartTextEditing(annotation.id)) {
-                        onStartTextEditing(annotation.id);
+                        onStartTextEditing(page.id, annotation.id);
                       }
                     }}
                     onPointerDown={(event) => {
@@ -595,7 +614,7 @@ function Viewer({
                           width: annotation.boxWidth !== undefined ? "100%" : undefined,
                           height: annotation.boxHeight !== undefined ? "100%" : undefined,
                         }}
-                        onChange={(event) => onTextChange(annotation.id, event.target.value)}
+                        onChange={(event) => onTextChange(page.id, annotation.id, event.target.value)}
                         onClick={(event) => event.stopPropagation()}
                         onBlur={() => onFinishTextEditing(annotation.id)}
                         onKeyDown={(event) => {
@@ -623,7 +642,7 @@ function Viewer({
                             position={position}
                             width={annotation.boxWidth}
                             height={annotation.boxHeight}
-                            onResizeStart={(point, bounds) => onTextResizeStart(annotation.id, point, position, bounds)}
+                            onResizeStart={(point, bounds) => onTextResizeStart(page.id, annotation.id, point, position, bounds)}
                             onResize={(point) => onTextResize(annotation.id, point)}
                             onResizeEnd={() => onTextResizeEnd(annotation.id)}
                           />
@@ -648,7 +667,7 @@ function Viewer({
                     }}
                     onClick={(event) => {
                       event.stopPropagation();
-                      onSelectAnnotation(annotation.id);
+                      onSelectAnnotation(page.id, annotation.id);
                     }}
                     onPointerDown={(event) => {
                       event.stopPropagation();
@@ -669,7 +688,7 @@ function Viewer({
                             position={position}
                             width={annotation.width}
                             height={annotation.height}
-                            onResizeStart={(point) => onHighlightResizeStart(annotation.id, point, position)}
+                            onResizeStart={(point) => onHighlightResizeStart(page.id, annotation.id, point, position)}
                             onResize={(point) => onHighlightResize(annotation.id, point)}
                             onResizeEnd={() => onHighlightResizeEnd(annotation.id)}
                           />
@@ -693,7 +712,7 @@ function Viewer({
                   }}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onSelectAnnotation(annotation.id);
+                    onSelectAnnotation(page.id, annotation.id);
                   }}
                   onPointerDown={(event) => {
                     event.stopPropagation();
@@ -709,7 +728,7 @@ function Viewer({
                           position={position}
                           width={annotation.width}
                           height={annotation.height}
-                          onResizeStart={(point) => onHighlightResizeStart(annotation.id, point, position)}
+                          onResizeStart={(point) => onHighlightResizeStart(page.id, annotation.id, point, position)}
                           onResize={(point) => onHighlightResize(annotation.id, point)}
                           onResizeEnd={() => onHighlightResizeEnd(annotation.id)}
                         />
@@ -767,7 +786,7 @@ function Viewer({
       </div>
     </div>
   );
-}
+});
 
 function FixFrameButton({
   annotation,
@@ -1204,23 +1223,11 @@ export default function App() {
 
   useEffect(() => {
     if (!sourceBytes) {
-      setThumbnailDocument(null);
-      return;
-    }
-    let active = true;
-    const task = pdfjs.getDocument({ data: sourceBytes.slice() });
-    task.promise
-      .then((document) => {
-        if (active) setThumbnailDocument(document);
-        else void document.destroy();
-      })
-      .catch((cause: unknown) => {
-        if (active) setError(cause instanceof Error ? cause.message : "Could not load page thumbnails.");
+      setThumbnailDocument((prev) => {
+        if (prev) void prev.destroy();
+        return null;
       });
-    return () => {
-      active = false;
-      void task.destroy();
-    };
+    }
   }, [sourceBytes]);
 
   const openFile = useCallback(async (file?: File) => {
@@ -1230,9 +1237,17 @@ export default function App() {
     try {
       await validatePdfFile(file);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const count = await readPdfPageCount(bytes);
-      if (count < 1) throw new Error("This PDF has no pages.");
+      const doc = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+      const count = doc.numPages;
+      if (count < 1) {
+        void doc.destroy();
+        throw new Error("This PDF has no pages.");
+      }
       const nextPages = createPageItems(count);
+      setThumbnailDocument((prev) => {
+        if (prev) void prev.destroy();
+        return doc;
+      });
       setSourceBytes(bytes);
       setFileName(file.name);
       setPages(nextPages);
@@ -1269,8 +1284,13 @@ export default function App() {
       const extraBytes = new Uint8Array(await file.arrayBuffer());
       const editedCurrent = await exportPdf(sourceBytes, pages, annotations);
       const mergedBytes = await mergePdfs(editedCurrent, extraBytes);
-      const count = await readPdfPageCount(mergedBytes);
+      const doc = await pdfjs.getDocument({ data: mergedBytes.slice() }).promise;
+      const count = doc.numPages;
       const nextPages = createPageItems(count);
+      setThumbnailDocument((prev) => {
+        if (prev) void prev.destroy();
+        return doc;
+      });
       setSourceBytes(mergedBytes);
       setPages(nextPages);
       setAnnotations({});
@@ -1315,10 +1335,37 @@ export default function App() {
         image.onerror = () => reject(new Error("Could not read this image."));
         image.src = dataUrl;
       });
+
+      let finalDataUrl = dataUrl;
+      let imageWidth = natural.width;
+      let imageHeight = natural.height;
+      // Downscale big images (>2000px) to conserve memory
+      if (natural.width > 2000 || natural.height > 2000) {
+        const scale = Math.min(2000 / natural.width, 2000 / natural.height);
+        const targetW = Math.round(natural.width * scale);
+        const targetH = Math.round(natural.height * scale);
+        const offscreen = window.document.createElement("canvas");
+        offscreen.width = targetW;
+        offscreen.height = targetH;
+        const ctx = offscreen.getContext("2d");
+        if (ctx) {
+          const imgObj = new Image();
+          await new Promise<void>((res, rej) => {
+            imgObj.onload = () => res();
+            imgObj.onerror = rej;
+            imgObj.src = dataUrl;
+          });
+          ctx.drawImage(imgObj, 0, 0, targetW, targetH);
+          finalDataUrl = offscreen.toDataURL(format === "png" ? "image/png" : "image/jpeg", 0.92);
+          imageWidth = targetW;
+          imageHeight = targetH;
+        }
+      }
+
       const pageCanvas = window.document.querySelector<HTMLElement>(`#page-${currentPage.id} .paper-shadow`);
       const pageRatio = pageCanvas && pageCanvas.clientHeight > 0 ? pageCanvas.clientWidth / pageCanvas.clientHeight : 0.77;
       // Fit the picture inside 40% of the page width/height while keeping its aspect ratio.
-      const imageRatio = natural.width / natural.height;
+      const imageRatio = imageWidth / imageHeight;
       let width = 0.4;
       let height = (0.4 * pageRatio) / imageRatio;
       if (height > 0.4) {
@@ -1332,7 +1379,7 @@ export default function App() {
         y: (1 - height) / 2,
         width,
         height,
-        dataUrl,
+        dataUrl: finalDataUrl,
         format,
         layer: "front",
       };
@@ -1396,8 +1443,9 @@ export default function App() {
     }));
   };
 
-  const addAnnotation = (point: Point, pageId = currentPage?.id) => {
+  const addAnnotation = (pageId: string, point: Point) => {
     if (!pageId || tool !== "text") return;
+    setSelectedPageId(pageId);
     recordUndo();
     if (tool === "text") {
       const annotation: Annotation = {
@@ -1421,8 +1469,9 @@ export default function App() {
     }
   };
 
-  const startHighlight = (point: Point, pageId = currentPage?.id): string => {
+  const startHighlight = (pageId: string, point: Point): string => {
     if (!pageId) return "";
+    setSelectedPageId(pageId);
     recordUndo();
     const x = Math.min(point.x, 0.98);
     const y = Math.min(point.y, 0.965);
@@ -1441,7 +1490,7 @@ export default function App() {
     return annotation.id;
   };
 
-  const dragHighlight = (id: string, start: Point, end: Point, pageId = currentPage?.id) => {
+  const dragHighlight = (pageId: string, id: string, start: Point, end: Point) => {
     const dx = end.x - start.x;
     const dy = end.y - start.y;
     const draggedHorizontally = Math.abs(dx) >= 0.005;
@@ -1462,7 +1511,7 @@ export default function App() {
     }, false, pageId);
   };
 
-  const startHighlightResize = (id: string, point: Point, handle: HighlightHandle, pageId = currentPage?.id) => {
+  const startHighlightResize = (pageId: string, id: string, point: Point, handle: HighlightHandle) => {
     if (!pageId) return;
     const highlight = (annotations[pageId] ?? []).find(
       (annotation) => annotation.id === id && (annotation.type === "highlight" || annotation.type === "image"),
@@ -1507,11 +1556,11 @@ export default function App() {
   };
 
   const startTextResize = (
+    pageId: string,
     id: string,
     point: Point,
     handle: HighlightHandle,
     bounds: ResizeBounds,
-    pageId = currentPage?.id,
   ) => {
     if (!pageId) return;
     const annotation = (annotations[pageId] ?? []).find(
@@ -1569,8 +1618,9 @@ export default function App() {
     updateCurrentAnnotations((existing) => existing.map((item) => item.id === id ? resized : item), initial.pageId);
   };
 
-  const addPenAnnotation = (points: Point[], pageId = currentPage?.id) => {
-    if (!pageId) return;
+  const addPenAnnotation = useCallback((pageId: string, rawPoints: Point[]) => {
+    if (!pageId || rawPoints.length < 2) return;
+    const points = simplifyPoints(rawPoints, 0.001);
     recordUndo();
     const annotation: PenAnnotation = {
       id: crypto.randomUUID(),
@@ -1584,14 +1634,14 @@ export default function App() {
     };
     updateCurrentAnnotations((existing) => [...existing, annotation], pageId);
     setSelectedAnnotationId(annotation.id);
-  };
+  }, []);
 
   const updateAnnotation = (id: string, patch: Partial<Annotation>, saveUndo = true, pageId = currentPage?.id) => {
     if (saveUndo) recordUndo();
     updateCurrentAnnotations((existing) => existing.map((item) => item.id === id ? { ...item, ...patch } as Annotation : item), pageId);
   };
 
-  const startTextEditing = (id: string, pageId: string) => {
+  const startTextEditing = (pageId: string, id: string) => {
     setSelectedPageId(pageId);
     setSelectedAnnotationId(id);
     setEditingTextId(id);
@@ -1599,7 +1649,7 @@ export default function App() {
     textEditRef.current = { id, pageId, undoRecorded: false };
   };
 
-  const updateTextAnnotation = (id: string, text: string, pageId = currentPage?.id) => {
+  const updateTextAnnotation = (pageId: string, id: string, text: string) => {
     if (!pageId) return;
     let edit = textEditRef.current;
     if (!edit || edit.id !== id || edit.pageId !== pageId) {
@@ -1627,7 +1677,7 @@ export default function App() {
     latest?: Annotation;
   } | null>(null);
 
-  const startAnnotationDrag = (id: string, point: Point, pageId = currentPage?.id) => {
+  const startAnnotationDrag = (pageId: string, id: string, point: Point) => {
     if (!pageId) return;
     const annotation = (annotations[pageId] ?? []).find((item) => item.id === id);
     if (!annotation) return;
@@ -1642,7 +1692,7 @@ export default function App() {
     };
   };
 
-  const dragAnnotation = (id: string, point: Point, pageId = currentPage?.id, shiftKey = false) => {
+  const dragAnnotation = (pageId: string, id: string, point: Point, shiftKey = false) => {
     const drag = annotationDragRef.current;
     if (!drag || drag.id !== id) return;
     const dx = point.x - drag.start.x;
@@ -1769,7 +1819,7 @@ export default function App() {
     <div className="app-shell" onDragOver={(event) => event.preventDefault()} onDrop={handleDrop}>
       <header className="topbar">
         <div className="brand-group">
-          <img className="brand-logo" src="/paperplane-logo-header.png" alt="Paperplane" />
+          <img className="brand-logo" src={`${import.meta.env.BASE_URL}paperplane-logo-header.png`} alt="Paperplane" />
           <span className="brand-divider" />
           {sourceBytes ? (
             <div className="document-title">
@@ -1928,21 +1978,15 @@ export default function App() {
                             key={`${page.id}-${page.rotation}`}
                             document={thumbnailDocument}
                             page={page}
-                            annotations={annotations[page.id] ?? []}
+                            annotations={annotations[page.id] ?? EMPTY_ARRAY}
                             zoom={zoom}
                             tool={tool}
-                            onPlaceAnnotation={(point) => {
-                              setSelectedPageId(page.id);
-                              addAnnotation(point, page.id);
-                            }}
-                            onHighlightStart={(point) => {
-                              setSelectedPageId(page.id);
-                              return startHighlight(point, page.id);
-                            }}
-                            onHighlightDrag={(id, start, end) => dragHighlight(id, start, end, page.id)}
+                            onPlaceAnnotation={addAnnotation}
+                            onHighlightStart={startHighlight}
+                            onHighlightDrag={dragHighlight}
                             onHighlightEnd={() => setTool("select")}
-                            onSelectAnnotation={(id) => {
-                              setSelectedPageId(page.id);
+                            onSelectAnnotation={(pageId, id) => {
+                              setSelectedPageId(pageId);
                               setSelectedAnnotationId(id);
                               setEditingTextId(null);
                               setMovingTextId((current) => current === id ? current : null);
@@ -1950,22 +1994,19 @@ export default function App() {
                             }}
                             movingTextId={page.id === selectedPageId ? movingTextId : null}
                             editingTextId={page.id === selectedPageId ? editingTextId : null}
-                            onStartTextEditing={(id) => startTextEditing(id, page.id)}
-                            onTextChange={(id, text) => updateTextAnnotation(id, text, page.id)}
+                            onStartTextEditing={startTextEditing}
+                            onTextChange={updateTextAnnotation}
                             onFinishTextEditing={finishTextEditing}
-                            onAnnotationDragStart={(id, point) => startAnnotationDrag(id, point, page.id)}
-                            onAnnotationDrag={(id, point, shiftKey) => dragAnnotation(id, point, page.id, shiftKey)}
+                            onAnnotationDragStart={startAnnotationDrag}
+                            onAnnotationDrag={dragAnnotation}
                             onAnnotationDragEnd={finishAnnotationDrag}
-                            onTextResizeStart={(id, point, handle, bounds) => startTextResize(id, point, handle, bounds, page.id)}
+                            onTextResizeStart={startTextResize}
                             onTextResize={resizeTextBox}
                             onTextResizeEnd={finishTextResize}
-                            onHighlightResizeStart={(id, point, handle) => startHighlightResize(id, point, handle, page.id)}
+                            onHighlightResizeStart={startHighlightResize}
                             onHighlightResize={resizeHighlight}
                             onHighlightResizeEnd={finishHighlightResize}
-                            onPenCommit={(points) => {
-                              setSelectedPageId(page.id);
-                              addPenAnnotation(points, page.id);
-                            }}
+                            onPenCommit={addPenAnnotation}
                             selectedAnnotationId={page.id === selectedPageId ? selectedAnnotationId : null}
                             onRenderError={reportRenderError}
                           />

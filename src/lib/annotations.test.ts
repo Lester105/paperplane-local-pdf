@@ -6,6 +6,7 @@ import {
   resizeHighlightAnnotation,
   resizeImageAnnotation,
   resizeTextAnnotation,
+  simplifyPoints,
 } from "./annotations";
 import type { Annotation, HighlightAnnotation, ImageAnnotation, TextAnnotation } from "../types";
 
@@ -256,5 +257,34 @@ describe("resizeImageAnnotation", () => {
   it("does not let a crop collapse the picture", () => {
     const cropped = resizeImageAnnotation(image, "right", { x: 0.6, y: 0.3 }, { x: -1, y: 0.3 });
     expect(cropped.width).toBeGreaterThan(0);
+  });
+});
+
+describe("simplifyPoints", () => {
+  it("returns small arrays unchanged", () => {
+    const pts = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+    expect(simplifyPoints(pts)).toEqual(pts);
+  });
+
+  it("removes redundant collinear points", () => {
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 0.25, y: 0.25 },
+      { x: 0.5, y: 0.5 },
+      { x: 0.75, y: 0.75 },
+      { x: 1, y: 1 },
+    ];
+    const simplified = simplifyPoints(pts, 0.001);
+    expect(simplified).toEqual([{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+  });
+
+  it("preserves important corner points", () => {
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 0.5, y: 0.5 },
+      { x: 1, y: 0 },
+    ];
+    const simplified = simplifyPoints(pts, 0.01);
+    expect(simplified.length).toBe(3);
   });
 });

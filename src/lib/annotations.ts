@@ -1,5 +1,70 @@
 import type { Annotation, ImageAnnotation, ImageCrop, TextAnnotation } from "../types";
 
+/**
+ * Simplifies a polyline using the Ramer-Douglas-Peucker algorithm.
+ * Reduces point count while preserving curve fidelity.
+ */
+export function simplifyPoints(
+  points: Array<{ x: number; y: number }>,
+  tolerance = 0.0015,
+): Array<{ x: number; y: number }> {
+  if (points.length <= 2) return points;
+
+  function getSqDistToSegment(
+    p: { x: number; y: number },
+    p1: { x: number; y: number },
+    p2: { x: number; y: number },
+  ) {
+    let x = p1.x;
+    let y = p1.y;
+    let dx = p2.x - x;
+    let dy = p2.y - y;
+
+    if (dx !== 0 || dy !== 0) {
+      const t = ((p.x - x) * dx + (p.y - y) * dy) / (dx * dx + dy * dy);
+      if (t > 1) {
+        x = p2.x;
+        y = p2.y;
+      } else if (t > 0) {
+        x += dx * t;
+        y += dy * t;
+      }
+    }
+
+    dx = p.x - x;
+    dy = p.y - y;
+    return dx * dx + dy * dy;
+  }
+
+  const sqTolerance = tolerance * tolerance;
+
+  function rdp(
+    pts: Array<{ x: number; y: number }>,
+    start: number,
+    end: number,
+  ): Array<{ x: number; y: number }> {
+    let maxSqDist = 0;
+    let index = 0;
+
+    for (let i = start + 1; i < end; i++) {
+      const sqDist = getSqDistToSegment(pts[i], pts[start], pts[end]);
+      if (sqDist > maxSqDist) {
+        index = i;
+        maxSqDist = sqDist;
+      }
+    }
+
+    if (maxSqDist > sqTolerance) {
+      const left = rdp(pts, start, index);
+      const right = rdp(pts, index, end);
+      return [...left.slice(0, -1), ...right];
+    }
+    return [pts[start], pts[end]];
+  }
+
+  return rdp(points, 0, points.length - 1);
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }

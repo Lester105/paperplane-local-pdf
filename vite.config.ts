@@ -8,9 +8,16 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("/node_modules/pdfjs-dist/")) return "pdf-renderer";
-          if (id.includes("/node_modules/pdf-lib/")) return "pdf-writer";
-          if (id.includes("/node_modules/react/")) return "react-vendor";
+          const normalized = id.replace(/\\/g, "/");
+          if (normalized.includes("/node_modules/pdfjs-dist/")) return "pdf-renderer";
+          if (normalized.includes("/node_modules/pdf-lib/")) return "pdf-writer";
+          if (
+            normalized.includes("/node_modules/react/") ||
+            normalized.includes("/node_modules/react-dom/") ||
+            normalized.includes("/node_modules/scheduler/")
+          ) {
+            return "react-vendor";
+          }
         },
       },
     },

@@ -24,7 +24,9 @@ import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { Annotation, AnnotationMap, FontName, ImageAnnotation, PageItem } from "../types";
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+if (typeof window !== "undefined") {
+  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+}
 
 export const MAX_PDF_SIZE = 100 * 1024 * 1024;
 const STANDARD_FONTS: Record<FontName, StandardFonts[]> = {

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as pdfjs from "pdfjs-dist";
 import { moveAnnotation } from "../lib/annotations";
 import type { Annotation, AnnotationMap, PageItem } from "../types";
 
 export interface EditSnapshot {
+  sourceBytes?: Uint8Array | null;
   pages: PageItem[];
   annotations: AnnotationMap;
   selectedPageId: string | null;
@@ -11,6 +13,7 @@ export interface EditSnapshot {
 
 export function cloneSnapshot(snapshot: EditSnapshot): EditSnapshot {
   return {
+    sourceBytes: snapshot.sourceBytes,
     pages: [...snapshot.pages],
     annotations: { ...snapshot.annotations },
     selectedPageId: snapshot.selectedPageId,
@@ -19,11 +22,14 @@ export function cloneSnapshot(snapshot: EditSnapshot): EditSnapshot {
 }
 
 export interface UseDocumentHistoryProps {
+  sourceBytes?: Uint8Array | null;
   pages: PageItem[];
   annotations: AnnotationMap;
   selectedPageId: string | null;
   selectedAnnotationId: string | null;
   currentPage: PageItem | null;
+  setSourceBytes?: React.Dispatch<React.SetStateAction<Uint8Array | null>>;
+  setThumbnailDocument?: React.Dispatch<React.SetStateAction<pdfjs.PDFDocumentProxy | null>>;
   setPages: React.Dispatch<React.SetStateAction<PageItem[]>>;
   setAnnotations: React.Dispatch<React.SetStateAction<AnnotationMap>>;
   setSelectedPageId: (id: string | null) => void;
@@ -32,11 +38,14 @@ export interface UseDocumentHistoryProps {
 }
 
 export function useDocumentHistory({
+  sourceBytes,
   pages,
   annotations,
   selectedPageId,
   selectedAnnotationId,
   currentPage,
+  setSourceBytes,
+  setThumbnailDocument,
   setPages,
   setAnnotations,
   setSelectedPageId,
@@ -51,6 +60,8 @@ export function useDocumentHistory({
   const clipboardRef = useRef<Annotation | null>(null);
   const lastArrowMoveRef = useRef(0);
 
+  const sourceBytesRef = useRef(sourceBytes);
+  sourceBytesRef.current = sourceBytes;
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
   const annotationsRef = useRef(annotations);
@@ -67,6 +78,7 @@ export function useDocumentHistory({
     historyRef.current = [
       ...historyRef.current.slice(-30),
       cloneSnapshot({
+        sourceBytes: sourceBytesRef.current,
         pages: pagesRef.current,
         annotations: annotationsRef.current,
         selectedPageId: selectedPageIdRef.current,
@@ -87,13 +99,28 @@ export function useDocumentHistory({
 
   const applySnapshot = useCallback(
     (snapshot: EditSnapshot) => {
+      const prevSourceBytes = sourceBytesRef.current;
+      if (
+        snapshot.sourceBytes &&
+        setSourceBytes &&
+        setThumbnailDocument &&
+        snapshot.sourceBytes !== prevSourceBytes
+      ) {
+        setSourceBytes(snapshot.sourceBytes);
+        void pdfjs.getDocument({ data: snapshot.sourceBytes.slice() }).promise.then((doc) => {
+          setThumbnailDocument((prev) => {
+            if (prev) void prev.destroy();
+            return doc;
+          });
+        });
+      }
       setPages(snapshot.pages);
       setAnnotations(snapshot.annotations);
       setSelectedPageId(snapshot.selectedPageId);
       setSelectedAnnotationId(snapshot.selectedAnnotationId);
       setEditingTextId(null);
     },
-    [setAnnotations, setEditingTextId, setPages, setSelectedAnnotationId, setSelectedPageId],
+    [setAnnotations, setEditingTextId, setPages, setSelectedAnnotationId, setSelectedPageId, setSourceBytes, setThumbnailDocument],
   );
 
   const undoEdit = useCallback(() => {
@@ -102,6 +129,7 @@ export function useDocumentHistory({
     redoHistoryRef.current = [
       ...redoHistoryRef.current.slice(-30),
       cloneSnapshot({
+        sourceBytes: sourceBytesRef.current,
         pages: pagesRef.current,
         annotations: annotationsRef.current,
         selectedPageId: selectedPageIdRef.current,
@@ -119,6 +147,7 @@ export function useDocumentHistory({
     historyRef.current = [
       ...historyRef.current.slice(-30),
       cloneSnapshot({
+        sourceBytes: sourceBytesRef.current,
         pages: pagesRef.current,
         annotations: annotationsRef.current,
         selectedPageId: selectedPageIdRef.current,
@@ -135,7 +164,9 @@ export function useDocumentHistory({
       if (
         event.isComposing ||
         event.target instanceof HTMLInputElement ||
-        event.target instanceof HTMLTextAreaElement
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLSelectElement ||
+        Boolean((event.target as HTMLElement | null)?.closest?.(".inspector"))
       ) {
         return;
       }

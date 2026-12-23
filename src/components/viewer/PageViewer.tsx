@@ -40,6 +40,8 @@ export interface PageViewerProps {
   onPenCommit: (pageId: string, points: Point[]) => void;
   selectedAnnotationId: string | null;
   onRenderError: (message: string) => void;
+  penThickness?: number;
+  penColor?: string;
 }
 
 export const PageViewer = memo(function PageViewer({
@@ -70,6 +72,8 @@ export const PageViewer = memo(function PageViewer({
   onPenCommit,
   selectedAnnotationId,
   onRenderError,
+  penThickness,
+  penColor,
 }: PageViewerProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -424,6 +428,8 @@ export const PageViewer = memo(function PageViewer({
             onHighlightResizeStart={onHighlightResizeStart}
             onHighlightResize={onHighlightResize}
             onHighlightResizeEnd={onHighlightResizeEnd}
+            penThickness={penThickness}
+            penColor={penColor}
             handlePointerDown={handlePointerDown}
             handlePointerMove={handlePointerMove}
             handlePointerUp={handlePointerUp}

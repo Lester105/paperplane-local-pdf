@@ -43,13 +43,24 @@ export const TextAnnotationView = memo(function TextAnnotationView({
 }: TextAnnotationViewProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const isEditingRef = useRef(false);
+
+  const scaledFontSize = Math.max(8, annotation.fontSize * zoom);
 
   useEffect(() => {
-    if (isEditing && textareaRef.current) {
+    if (isEditing && !isEditingRef.current && textareaRef.current) {
       textareaRef.current.focus();
       textareaRef.current.select();
     }
+    isEditingRef.current = isEditing;
   }, [isEditing]);
+
+  useEffect(() => {
+    if (isEditing && textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.max(textareaRef.current.scrollHeight, 20)}px`;
+    }
+  }, [isEditing, annotation.text, scaledFontSize]);
 
   const handles: HighlightResizeHandle[] = [
     "top-left",
@@ -61,8 +72,6 @@ export const TextAnnotationView = memo(function TextAnnotationView({
     "left",
     "right",
   ];
-
-  const scaledFontSize = Math.max(8, annotation.fontSize * zoom);
 
   return (
     <div
@@ -107,8 +116,15 @@ export const TextAnnotationView = memo(function TextAnnotationView({
             color: annotation.color,
             fontWeight: annotation.bold ? "bold" : "normal",
             fontStyle: annotation.italic ? "italic" : "normal",
+            lineHeight: 1.25,
+            width: annotation.boxWidth ? "100%" : undefined,
           }}
-          onChange={(e) => onTextChange(pageId, annotation.id, e.target.value)}
+          onChange={(e) => {
+            const el = e.target;
+            el.style.height = "auto";
+            el.style.height = `${el.scrollHeight}px`;
+            onTextChange(pageId, annotation.id, el.value);
+          }}
           onBlur={() => onFinishEditing(annotation.id)}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
@@ -127,6 +143,7 @@ export const TextAnnotationView = memo(function TextAnnotationView({
             color: annotation.color,
             fontWeight: annotation.bold ? "bold" : "normal",
             fontStyle: annotation.italic ? "italic" : "normal",
+            lineHeight: 1.25,
           }}
         >
           {annotation.text || " "}

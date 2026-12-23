@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearAnnotations,
   constrainTextDragDelta,
+  eraseAnnotationById,
+  eraseAnnotationsAtPoint,
   isAnnotationDrag,
+  isPointInAnnotation,
   moveAnnotation,
   resizeHighlightAnnotation,
   resizeImageAnnotation,
   resizeTextAnnotation,
   simplifyPoints,
 } from "./annotations";
-import type { Annotation, HighlightAnnotation, ImageAnnotation, TextAnnotation } from "../types";
+import type { Annotation, HighlightAnnotation, ImageAnnotation, PenAnnotation, TextAnnotation } from "../types";
 
 describe("moveAnnotation", () => {
   it("distinguishes plain click jitter from an intentional box drag", () => {
@@ -286,5 +290,99 @@ describe("simplifyPoints", () => {
     ];
     const simplified = simplifyPoints(pts, 0.01);
     expect(simplified.length).toBe(3);
+  });
+});
+
+describe("eraser functions", () => {
+  const pen: PenAnnotation = {
+    id: "pen-1",
+    type: "pen",
+    x: 0,
+    y: 0,
+    points: [
+      { x: 0.1, y: 0.1 },
+      { x: 0.2, y: 0.2 },
+      { x: 0.3, y: 0.3 },
+    ],
+    color: "#ff0000",
+    thickness: 4,
+  };
+
+  const highlight: HighlightAnnotation = {
+    id: "hl-1",
+    type: "highlight",
+    x: 0.5,
+    y: 0.5,
+    width: 0.2,
+    height: 0.1,
+    color: "#ffff00",
+  };
+
+  const text: TextAnnotation = {
+    id: "text-1",
+    type: "text",
+    x: 0.7,
+    y: 0.1,
+    text: "Sample note",
+    font: "Helvetica",
+    fontSize: 16,
+    color: "#000000",
+    boxWidth: 0.2,
+    boxHeight: 0.05,
+  };
+
+  const image: ImageAnnotation = {
+    id: "img-1",
+    type: "image",
+    x: 0.1,
+    y: 0.6,
+    width: 0.3,
+    height: 0.3,
+    dataUrl: "data:image/png;base64,abc",
+    format: "png",
+    layer: "front",
+  };
+
+  it("detects points intersecting pen strokes", () => {
+    expect(isPointInAnnotation(pen, { x: 0.15, y: 0.15 })).toBe(true);
+    expect(isPointInAnnotation(pen, { x: 0.8, y: 0.8 })).toBe(false);
+  });
+
+  it("detects points intersecting highlight bounding boxes", () => {
+    expect(isPointInAnnotation(highlight, { x: 0.55, y: 0.55 })).toBe(true);
+    expect(isPointInAnnotation(highlight, { x: 0.1, y: 0.1 })).toBe(false);
+  });
+
+  it("detects points intersecting text annotations", () => {
+    expect(isPointInAnnotation(text, { x: 0.75, y: 0.12 })).toBe(true);
+    expect(isPointInAnnotation(text, { x: 0.4, y: 0.4 })).toBe(false);
+  });
+
+  it("detects points intersecting image annotations", () => {
+    expect(isPointInAnnotation(image, { x: 0.2, y: 0.7 })).toBe(true);
+    expect(isPointInAnnotation(image, { x: 0.9, y: 0.9 })).toBe(false);
+  });
+
+  it("erases all annotations intersecting a point and preserves others", () => {
+    const list: Annotation[] = [pen, highlight, text, image];
+    const { remaining, erasedIds } = eraseAnnotationsAtPoint(list, { x: 0.15, y: 0.15 });
+
+    expect(erasedIds).toContain("pen-1");
+    expect(remaining.find((a) => a.id === "pen-1")).toBeUndefined();
+    expect(remaining.length).toBe(3);
+  });
+
+  it("erases annotation by id", () => {
+    const list: Annotation[] = [pen, highlight];
+    const result = eraseAnnotationById(list, "hl-1");
+    expect(result.length).toBe(1);
+    expect(result[0].id).toBe("pen-1");
+  });
+
+  it("clears annotations by type or all", () => {
+    const list: Annotation[] = [pen, highlight, text];
+    expect(clearAnnotations(list, "all")).toEqual([]);
+    expect(clearAnnotations(list, "pen")).toEqual([highlight, text]);
+    expect(clearAnnotations(list, "highlight")).toEqual([pen, text]);
   });
 });

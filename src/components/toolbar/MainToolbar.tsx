@@ -8,6 +8,7 @@ import {
   PanelRight,
   PenLine,
   Redo2,
+  Stamp,
   Type,
   Undo2,
   ZoomIn,
@@ -96,6 +97,14 @@ export const MainToolbar = memo(function MainToolbar({
         <button className="tool-button" onClick={onAddPicture} title="Add picture">
           <ImagePlus size={16} />
           <span>Picture</span>
+        </button>
+        <button
+          className={`tool-button${tool === "watermark" ? " active" : ""}`}
+          onClick={() => setTool("watermark")}
+          title="Watermark"
+        >
+          <Stamp size={16} />
+          <span>Watermark</span>
         </button>
         <span className="toolbar-separator" />
         <button

@@ -240,3 +240,106 @@ export function resizeTextAnnotation(
 
   return { ...annotation, x, y, boxWidth: width, boxHeight: height };
 }
+
+/**
+ * Checks if a given point in normalized (0..1) space intersects an annotation.
+ */
+export function isPointInAnnotation(
+  annotation: Annotation,
+  point: NormalizedPoint,
+  threshold = 0.025,
+): boolean {
+  if (annotation.type === "pen") {
+    const pts = annotation.points;
+    if (pts.length === 0) return false;
+    if (pts.length === 1) {
+      const dx = pts[0].x - point.x;
+      const dy = pts[0].y - point.y;
+      return dx * dx + dy * dy <= threshold * threshold;
+    }
+    const strokeTolerance = Math.max(threshold, (annotation.thickness || 3) / 400);
+    const sqTol = strokeTolerance * strokeTolerance;
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      let x = pts[i].x;
+      let y = pts[i].y;
+      let dx = pts[i + 1].x - x;
+      let dy = pts[i + 1].y - y;
+
+      if (dx !== 0 || dy !== 0) {
+        const t = ((point.x - x) * dx + (point.y - y) * dy) / (dx * dx + dy * dy);
+        if (t > 1) {
+          x = pts[i + 1].x;
+          y = pts[i + 1].y;
+        } else if (t > 0) {
+          x += dx * t;
+          y += dy * t;
+        }
+      }
+
+      dx = point.x - x;
+      dy = point.y - y;
+      if (dx * dx + dy * dy <= sqTol) return true;
+    }
+    return false;
+  }
+
+  if (annotation.type === "highlight" || annotation.type === "image") {
+    const minX = annotation.x - threshold * 0.5;
+    const maxX = annotation.x + annotation.width + threshold * 0.5;
+    const minY = annotation.y - threshold * 0.5;
+    const maxY = annotation.y + annotation.height + threshold * 0.5;
+    return point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY;
+  }
+
+  if (annotation.type === "text") {
+    const width = annotation.boxWidth ?? Math.max(0.08, (annotation.text.length * (annotation.fontSize || 16)) / 1000);
+    const height = annotation.boxHeight ?? Math.max(0.03, (annotation.fontSize || 16) / 400);
+    const minX = annotation.x - threshold * 0.5;
+    const maxX = annotation.x + width + threshold * 0.5;
+    const minY = annotation.y - threshold * 0.5;
+    const maxY = annotation.y + height + threshold * 0.5;
+    return point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY;
+  }
+
+  return false;
+}
+
+/**
+ * Erases all annotations at the specified normalized point.
+ */
+export function eraseAnnotationsAtPoint(
+  annotations: Annotation[],
+  point: NormalizedPoint,
+  threshold = 0.025,
+): { remaining: Annotation[]; erasedIds: string[] } {
+  const remaining: Annotation[] = [];
+  const erasedIds: string[] = [];
+
+  for (const ann of annotations) {
+    if (isPointInAnnotation(ann, point, threshold)) {
+      erasedIds.push(ann.id);
+    } else {
+      remaining.push(ann);
+    }
+  }
+
+  return { remaining, erasedIds };
+}
+
+/**
+ * Erases an annotation by its ID.
+ */
+export function eraseAnnotationById(annotations: Annotation[], id: string): Annotation[] {
+  return annotations.filter((ann) => ann.id !== id);
+}
+
+/**
+ * Clears annotations matching the filter type ("all", "pen", "highlight", "text", "image").
+ */
+export function clearAnnotations(
+  annotations: Annotation[],
+  filterType: "all" | "pen" | "highlight" | "text" | "image" = "all",
+): Annotation[] {
+  if (filterType === "all") return [];
+  return annotations.filter((ann) => ann.type !== filterType);
+}

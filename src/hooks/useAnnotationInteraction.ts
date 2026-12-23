@@ -12,11 +12,32 @@ import {
 import type { Point, ResizeBounds } from "../lib/viewer-utils";
 import type {
   Annotation,
+  FontName,
   HighlightAnnotation,
   ImageAnnotation,
   PenAnnotation,
   TextAnnotation,
+  ToolMode,
 } from "../types";
+
+export interface TextToolSettings {
+  font: FontName;
+  fontSize: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+}
+
+export interface HighlightToolSettings {
+  color: string;
+  opacity: number;
+}
+
+export interface PenToolSettings {
+  color: string;
+  opacity: number;
+  thickness: number;
+}
 
 export interface UseAnnotationInteractionProps {
   selectedPageId?: string | null;
@@ -25,7 +46,7 @@ export interface UseAnnotationInteractionProps {
   setSelectedAnnotationId: (id: string | null) => void;
   updateCurrentAnnotations: (updater: (existing: Annotation[]) => Annotation[], targetPageId?: string) => void;
   recordUndo: () => void;
-  setTool: (tool: "select" | "text" | "highlight" | "draw") => void;
+  setTool: (tool: ToolMode) => void;
 }
 
 export function useAnnotationInteraction({
@@ -37,6 +58,25 @@ export function useAnnotationInteraction({
 }: UseAnnotationInteractionProps) {
   const [movingTextId, setMovingTextId] = useState<string | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
+
+  const [textSettings, setTextSettings] = useState<TextToolSettings>({
+    font: "Helvetica",
+    fontSize: 16,
+    color: "#000000",
+    bold: false,
+    italic: false,
+  });
+
+  const [highlightSettings, setHighlightSettings] = useState<HighlightToolSettings>({
+    color: "#ffff00",
+    opacity: 0.35,
+  });
+
+  const [penSettings, setPenSettings] = useState<PenToolSettings>({
+    color: "#000000",
+    opacity: 0.88,
+    thickness: 3,
+  });
 
   const textEditRef = useRef<{ id: string; pageId: string } | null>(null);
   const dragStartPointRef = useRef<Point | null>(null);
@@ -68,11 +108,11 @@ export function useAnnotationInteraction({
         x: point.x,
         y: point.y,
         text: "Type here...",
-        font: "Helvetica",
-        fontSize: 16,
-        color: "#000000",
-        bold: false,
-        italic: false,
+        font: textSettings.font,
+        fontSize: textSettings.fontSize,
+        color: textSettings.color,
+        bold: textSettings.bold,
+        italic: textSettings.italic,
       };
       recordUndo();
       updateCurrentAnnotations((existing) => [...existing, annotation], pageId);
@@ -82,7 +122,7 @@ export function useAnnotationInteraction({
       setEditingTextId(id);
       setTool("select");
     },
-    [recordUndo, setSelectedAnnotationId, setSelectedPageId, setTool, updateCurrentAnnotations],
+    [recordUndo, setSelectedAnnotationId, setSelectedPageId, setTool, textSettings, updateCurrentAnnotations],
   );
 
   const startTextEditing = useCallback(
@@ -124,15 +164,15 @@ export function useAnnotationInteraction({
         y: point.y,
         width: 0.01,
         height: 0.02,
-        color: "#ffff00",
-        opacity: 0.35,
+        color: highlightSettings.color,
+        opacity: highlightSettings.opacity,
       };
       updateCurrentAnnotations((existing) => [...existing, annotation], pageId);
       setSelectedAnnotationId(id);
       setSelectedPageId(pageId);
       return id;
     },
-    [setSelectedAnnotationId, setSelectedPageId, updateCurrentAnnotations],
+    [highlightSettings, setSelectedAnnotationId, setSelectedPageId, updateCurrentAnnotations],
   );
 
   const dragHighlight = useCallback(
@@ -340,9 +380,9 @@ export function useAnnotationInteraction({
         x: 0,
         y: 0,
         points,
-        color: "#000000",
-        thickness: 3,
-        opacity: 0.88,
+        color: penSettings.color,
+        thickness: penSettings.thickness,
+        opacity: penSettings.opacity,
       };
       recordUndo();
       updateCurrentAnnotations((existing) => [...existing, annotation], pageId);
@@ -350,17 +390,16 @@ export function useAnnotationInteraction({
       setSelectedAnnotationId(annotation.id);
       setTool("select");
     },
-    [recordUndo, setSelectedAnnotationId, setSelectedPageId, setTool, updateCurrentAnnotations],
+    [penSettings, recordUndo, setSelectedAnnotationId, setSelectedPageId, setTool, updateCurrentAnnotations],
   );
 
   const resetImageCrop = useCallback(
     (annotation: ImageAnnotation) => {
-      recordUndo();
       updateCurrentAnnotations((existing) =>
         existing.map((item) => (item.id === annotation.id && item.type === "image" ? { ...item, crop: NO_CROP } : item)),
       );
     },
-    [recordUndo, updateCurrentAnnotations],
+    [updateCurrentAnnotations],
   );
 
   return {
@@ -368,6 +407,12 @@ export function useAnnotationInteraction({
     setMovingTextId,
     editingTextId,
     setEditingTextId,
+    textSettings,
+    setTextSettings,
+    highlightSettings,
+    setHighlightSettings,
+    penSettings,
+    setPenSettings,
     addAnnotation,
     startTextEditing,
     updateTextAnnotation,

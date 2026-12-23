@@ -28,7 +28,7 @@
 - 🖼️ **Picture / Stamp Annotations** – Place image overlays with front and back (watermark) layering, aspect ratio constraints, crop handles, and automatic memory downscaling.
 - 🔒 **Fix Frame (Locking)** – Lock text, highlight, and image frames to protect them against accidental movement while keeping them easily selectable.
 - ⚡ **Precision Navigation & Virtualization** – Smooth Ctrl+scroll zoom, thumbnail navigation, and `IntersectionObserver` viewport virtualization for fast rendering of large documents.
-- ↩️ **Undo / Redo & Keyboard Shortcuts** – Complete state snapshot history (`Ctrl+Z` / `Ctrl+Y`), arrow-key nudging (1px fine / 10px Shift), `Delete`, and `Escape` support.
+- ↩️ **Canvas-Focused Undo / Redo & Shortcuts** – Clean state snapshot history (`Ctrl+Z` / `Ctrl+Y`) tracking canvas markup, placements, drawings, and page edits without inspector slider pollution, plus arrow-key nudging (1px fine / 10px Shift), `Delete`, and `Escape` support.
 - 🌓 **Dark Mode Support** – Built-in dark and light theme toggle with persistent styling and dedicated high-contrast brand assets.
 - 💾 **Native Vector PDF Export** – Exports crisp vector strokes, typography, and embedded images directly into compliant PDF files.
 

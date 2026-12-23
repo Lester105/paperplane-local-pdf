@@ -5,6 +5,7 @@ import {
   exportPdf,
   mergePdfs,
 } from "./pdf";
+import { addWatermarkToPdf } from "./pdf-tools";
 import {
   constrainTextDragDelta,
   moveAnnotation,
@@ -14,13 +15,7 @@ import {
   simplifyPoints,
 } from "./annotations";
 import type { Annotation, AnnotationMap, ImageAnnotation, PageItem } from "../types";
-
-interface EditSnapshot {
-  pages: PageItem[];
-  annotations: AnnotationMap;
-  selectedPageId: string | null;
-  selectedAnnotationId: string | null;
-}
+import { cloneSnapshot, type EditSnapshot } from "../hooks/useDocumentHistory";
 
 // Helper to generate a test PDF with distinct page sizes and text markers
 async function generateTestPdf(
@@ -256,17 +251,6 @@ describe("Full Workflow & Sequence Test Suite", () => {
 
   describe("Sequence 3: Snapshot-Based Undo / Redo History Flow", () => {
     it("correctly models sequential history, branch truncation, and immutable state restores", () => {
-      // Helper function matching the app's snapshot cloning
-      function cloneSnapshot(snapshot: EditSnapshot): EditSnapshot {
-        return {
-          pages: [...snapshot.pages],
-          annotations: Object.fromEntries(
-            Object.entries(snapshot.annotations).map(([k, v]) => [k, [...(v ?? [])]]),
-          ),
-          selectedPageId: snapshot.selectedPageId,
-          selectedAnnotationId: snapshot.selectedAnnotationId,
-        };
-      }
 
       // Initial State
       const initialPages = createPageItems(2);
@@ -382,6 +366,173 @@ describe("Full Workflow & Sequence Test Suite", () => {
       expect(redoStack).toHaveLength(0);
       expect(currentSnapshot.annotations[initialPages[0].id]).toHaveLength(2);
       expect(currentSnapshot.annotations[initialPages[0].id][1].id).toBe("a3");
+    });
+
+    it("correctly models watermark application with full undo, redo, and subsequent annotation support", async () => {
+      const originalPdf = await generateTestPdf([{ width: 600, height: 800, title: "Original" }]);
+      const watermarkedPdf = await addWatermarkToPdf(originalPdf, {
+        text: "DRAFT",
+        color: "#ff0000",
+      });
+
+      const pages = createPageItems(1);
+      const undoStack: EditSnapshot[] = [];
+      const redoStack: EditSnapshot[] = [];
+
+      let currentSnapshot: EditSnapshot = {
+        sourceBytes: originalPdf,
+        pages,
+        annotations: {},
+        selectedPageId: pages[0].id,
+        selectedAnnotationId: null,
+      };
+
+      function recordAction(newSnapshot: EditSnapshot) {
+        undoStack.push(cloneSnapshot(currentSnapshot));
+        redoStack.length = 0;
+        currentSnapshot = cloneSnapshot(newSnapshot);
+      }
+
+      function undo() {
+        if (undoStack.length === 0) return;
+        const prev = undoStack.pop()!;
+        redoStack.push(cloneSnapshot(currentSnapshot));
+        currentSnapshot = cloneSnapshot(prev);
+      }
+
+      function redo() {
+        if (redoStack.length === 0) return;
+        const next = redoStack.pop()!;
+        undoStack.push(cloneSnapshot(currentSnapshot));
+        currentSnapshot = cloneSnapshot(next);
+      }
+
+      // Step 1: Place watermark on document
+      recordAction({
+        ...currentSnapshot,
+        sourceBytes: watermarkedPdf,
+      });
+      expect(undoStack).toHaveLength(1);
+      expect(currentSnapshot.sourceBytes).toBe(watermarkedPdf);
+
+      // Step 2: Add a text annotation on top of watermarked PDF
+      const textAnn: Annotation = {
+        id: "ann-1",
+        type: "text",
+        x: 0.1,
+        y: 0.1,
+        text: "Note",
+        font: "Helvetica",
+        fontSize: 14,
+        color: "#000",
+      };
+      recordAction({
+        ...currentSnapshot,
+        annotations: { [pages[0].id]: [textAnn] },
+        selectedAnnotationId: "ann-1",
+      });
+      expect(undoStack).toHaveLength(2);
+
+      // Undo 1: Reverts text annotation (watermark remains)
+      undo();
+      expect(currentSnapshot.annotations[pages[0].id]).toBeUndefined();
+      expect(currentSnapshot.sourceBytes).toBe(watermarkedPdf);
+
+      // Undo 2: Reverts watermark (restores original PDF!)
+      undo();
+      expect(currentSnapshot.sourceBytes).toBe(originalPdf);
+
+      // Redo 1: Restores watermark
+      redo();
+      expect(currentSnapshot.sourceBytes).toBe(watermarkedPdf);
+
+      // Redo 2: Restores text annotation
+      redo();
+      expect(currentSnapshot.annotations[pages[0].id]).toHaveLength(1);
+      expect(currentSnapshot.sourceBytes).toBe(watermarkedPdf);
+    });
+
+    it("ensures canvas operations record undo snapshots while Edit tab property updates do not pollute history", () => {
+      const pages = createPageItems(1);
+      const undoStack: EditSnapshot[] = [];
+      const redoStack: EditSnapshot[] = [];
+
+      let currentSnapshot: EditSnapshot = {
+        pages,
+        annotations: {},
+        selectedPageId: pages[0].id,
+        selectedAnnotationId: null,
+      };
+
+      function recordCanvasAction(newSnapshot: EditSnapshot) {
+        undoStack.push(cloneSnapshot(currentSnapshot));
+        redoStack.length = 0;
+        currentSnapshot = cloneSnapshot(newSnapshot);
+      }
+
+      function updateEditTabProperty(id: string, patch: Partial<Annotation>) {
+        // Edit tab property updates update annotations in place without recordUndo
+        const currentList = currentSnapshot.annotations[pages[0].id] ?? [];
+        currentSnapshot.annotations = {
+          ...currentSnapshot.annotations,
+          [pages[0].id]: currentList.map((ann) => (ann.id === id ? ({ ...ann, ...patch } as Annotation) : ann)),
+        };
+      }
+
+      function undo() {
+        if (undoStack.length === 0) return;
+        const prev = undoStack.pop()!;
+        redoStack.push(cloneSnapshot(currentSnapshot));
+        currentSnapshot = cloneSnapshot(prev);
+      }
+
+      // Step 1: Canvas Action - Draw text annotation
+      const textAnn: Annotation = {
+        id: "t1",
+        type: "text",
+        x: 0.2,
+        y: 0.2,
+        text: "Hello",
+        font: "Helvetica",
+        fontSize: 16,
+        color: "#000",
+      };
+      recordCanvasAction({
+        ...currentSnapshot,
+        annotations: { [pages[0].id]: [textAnn] },
+        selectedAnnotationId: "t1",
+      });
+      expect(undoStack).toHaveLength(1);
+
+      // Step 2: Edit Tab Property Changes (e.g. changing color, size, bold in sidebar)
+      updateEditTabProperty("t1", { fontSize: 24 });
+      updateEditTabProperty("t1", { color: "#315ee8" });
+      updateEditTabProperty("t1", { bold: true });
+      expect(undoStack).toHaveLength(1); // Stack remains 1, unpolluted by sidebar edits
+
+      // Step 3: Canvas Action - Draw stroke
+      const strokeAnn: Annotation = {
+        id: "p1",
+        type: "pen",
+        x: 0,
+        y: 0,
+        points: [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.2 }],
+        color: "#ff0000",
+        thickness: 3,
+      };
+      recordCanvasAction({
+        ...currentSnapshot,
+        annotations: {
+          ...currentSnapshot.annotations,
+          [pages[0].id]: [...currentSnapshot.annotations[pages[0].id], strokeAnn],
+        },
+      });
+      expect(undoStack).toHaveLength(2);
+
+      // Undo directly reverts the stroke canvas action without stepping through sidebar property tweaks
+      undo();
+      expect(currentSnapshot.annotations[pages[0].id]).toHaveLength(1);
+      expect(currentSnapshot.annotations[pages[0].id][0].id).toBe("t1");
     });
   });
 

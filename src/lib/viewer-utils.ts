@@ -73,3 +73,12 @@ export async function savePdfFile(bytes: Uint8Array, defaultName: string): Promi
   URL.revokeObjectURL(url);
   return true;
 }
+
+export function downloadBlobFile(blob: Blob, defaultName: string) {
+  const url = URL.createObjectURL(blob);
+  const link = window.document.createElement("a");
+  link.href = url;
+  link.download = defaultName;
+  link.click();
+  URL.revokeObjectURL(url);
+}

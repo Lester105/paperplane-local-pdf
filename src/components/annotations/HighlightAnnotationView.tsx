@@ -1,14 +1,13 @@
 import { memo } from "react";
 import { ResizeHandle } from "./ResizeHandle";
 import { hexToRgba } from "../../lib/color-palette";
-import type { HighlightAnnotation, ToolMode } from "../../types";
+import type { HighlightAnnotation } from "../../types";
 import type { Point } from "../../lib/viewer-utils";
 import type { HighlightResizeHandle } from "../../lib/annotations";
 
 export interface HighlightAnnotationViewProps {
   annotation: HighlightAnnotation;
   pageId: string;
-  tool: ToolMode;
   isSelected: boolean;
   onSelect: (pageId: string, id: string) => void;
   onDragStart: (id: string, event: { pointerId: number; clientX: number; clientY: number; currentTarget: Element }) => void;

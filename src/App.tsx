@@ -16,11 +16,24 @@ import { InspectorPanel } from "./components/inspector/InspectorPanel";
 import { CloseTabModal } from "./components/modals/CloseTabModal";
 import { RemoveTabConfirmModal } from "./components/modals/RemoveTabConfirmModal";
 import { DocumentLimitModal } from "./components/modals/DocumentLimitModal";
+import { WatermarkModal } from "./components/modals/tools/WatermarkModal";
+import { PageNumbersModal } from "./components/modals/tools/PageNumbersModal";
+import { SplitPdfModal } from "./components/modals/tools/SplitPdfModal";
+import { PdfToImagesModal } from "./components/modals/tools/PdfToImagesModal";
+import { ImagesToPdfModal } from "./components/modals/tools/ImagesToPdfModal";
+import { SignPdfModal } from "./components/modals/tools/SignPdfModal";
+import { CropPdfModal } from "./components/modals/tools/CropPdfModal";
+import { ComparePdfModal } from "./components/modals/tools/ComparePdfModal";
+import { CompressPdfModal } from "./components/modals/tools/CompressPdfModal";
+import { PdfToMarkdownModal } from "./components/modals/tools/PdfToMarkdownModal";
+import { DocumentIntelligenceModal } from "./components/modals/tools/DocumentIntelligenceModal";
+import { ScanToPdfModal } from "./components/modals/tools/ScanToPdfModal";
 import { useDocumentHistory } from "./hooks/useDocumentHistory";
 import { useMultiDocumentTabs } from "./hooks/useMultiDocumentTabs";
 import { useAnnotationInteraction } from "./hooks/useAnnotationInteraction";
 import { usePageVisibilityObserver } from "./hooks/usePageVisibilityObserver";
 import { createPageItems, exportPdf, fileStem, mergePdfs, validatePdfFile } from "./lib/pdf";
+import { addWatermarkToPdf, type WatermarkOptions } from "./lib/pdf-tools";
 import { getPageLabel, savePdfFile } from "./lib/viewer-utils";
 import type {
   Annotation,
@@ -43,6 +56,30 @@ export default function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [sidebarOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [watermarkSettings, setWatermarkSettings] = useState<WatermarkOptions>({
+    text: "CONFIDENTIAL",
+    color: "#e11d48",
+    opacity: 0.25,
+    fontSize: 48,
+    rotationDegrees: 45,
+    pageRange: "all",
+  });
+  const [isApplyingWatermark, setIsApplyingWatermark] = useState(false);
+  const [activeToolModal, setActiveToolModal] = useState<
+    | "watermark"
+    | "pageNumbers"
+    | "split"
+    | "pdfToImages"
+    | "imagesToPdf"
+    | "sign"
+    | "crop"
+    | "compare"
+    | "compress"
+    | "pdfToMarkdown"
+    | "docIntelligence"
+    | "scanToPdf"
+    | null
+  >(null);
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     const cached = localStorage.getItem("paperplane-theme");
@@ -139,11 +176,14 @@ export default function App() {
     undoEdit,
     redoEdit,
   } = useDocumentHistory({
+    sourceBytes,
     pages,
     annotations,
     selectedPageId,
     selectedAnnotationId,
     currentPage,
+    setSourceBytes,
+    setThumbnailDocument,
     setPages,
     setAnnotations,
     setSelectedPageId,
@@ -156,6 +196,12 @@ export default function App() {
     setMovingTextId,
     editingTextId,
     setEditingTextId,
+    textSettings,
+    setTextSettings,
+    highlightSettings,
+    setHighlightSettings,
+    penSettings,
+    setPenSettings,
     addAnnotation,
     startTextEditing,
     updateTextAnnotation,
@@ -302,12 +348,26 @@ export default function App() {
     };
   }, [viewMode, activeDocId, pages, focusPage, selectedPageId, setZoom, setCurrentPageIndex, setSelectedPageId]);
 
+  const handleSelectTool = useCallback(
+    (nextTool: ToolMode) => {
+      setTool(nextTool);
+      if (nextTool !== "select") {
+        setSelectedAnnotationId(null);
+        setEditingTextId(null);
+      }
+      setRightPanel("properties");
+    },
+    [setEditingTextId, setSelectedAnnotationId],
+  );
+
   const handleSelectAnnotation = useCallback(
     (pageId: string, id: string) => {
       setSelectedPageId(pageId);
       setSelectedAnnotationId(id);
       setEditingTextId(null);
       setMovingTextId((current) => (current === id ? current : null));
+      setTool("select");
+      setRightPanel("properties");
     },
     [setEditingTextId, setMovingTextId, setSelectedAnnotationId, setSelectedPageId],
   );
@@ -323,14 +383,72 @@ export default function App() {
     [setError],
   );
 
+  const handleApplyUpdatedPdf = useCallback(
+    async (updatedBytes: Uint8Array, actionName: string) => {
+      try {
+        recordUndo();
+        const doc = await pdfjs.getDocument({ data: updatedBytes.slice() }).promise;
+        setThumbnailDocument((prev) => {
+          if (prev) void prev.destroy();
+          return doc;
+        });
+        setSourceBytes(updatedBytes);
+        setNotice(`${actionName} applied.`);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to apply changes to current document.");
+      }
+    },
+    [recordUndo, setError, setNotice, setSourceBytes, setThumbnailDocument],
+  );
+
+  const handleApplyWatermarkFromInspector = useCallback(async () => {
+    if (!sourceBytes || !watermarkSettings.text.trim()) return;
+    setIsApplyingWatermark(true);
+    try {
+      const updated = await addWatermarkToPdf(sourceBytes, watermarkSettings);
+      await handleApplyUpdatedPdf(updated, "Watermark");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to apply watermark.");
+    } finally {
+      setIsApplyingWatermark(false);
+    }
+  }, [handleApplyUpdatedPdf, setError, sourceBytes, watermarkSettings]);
+
+  const handleDownloadWatermarkedPdfFromInspector = useCallback(async () => {
+    if (!sourceBytes || !watermarkSettings.text.trim()) return;
+    setIsApplyingWatermark(true);
+    try {
+      const updated = await addWatermarkToPdf(sourceBytes, watermarkSettings);
+      const cleanName = fileName.replace(/\.pdf$/i, "");
+      await savePdfFile(updated, `${cleanName}_watermarked.pdf`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download watermarked PDF.");
+    } finally {
+      setIsApplyingWatermark(false);
+    }
+  }, [fileName, setError, sourceBytes, watermarkSettings]);
+
+  const handlePlaceSignature = useCallback(
+    (annotation: ImageAnnotation) => {
+      if (!currentPage) return;
+      recordUndo();
+      updateCurrentAnnotations((existing) => [...existing, annotation], currentPage.id);
+      setSelectedAnnotationId(annotation.id);
+      setSelectedPageId(currentPage.id);
+      setTool("select");
+      setRightPanel("properties");
+      setNotice("Signature added to page.");
+    },
+    [currentPage, recordUndo, setSelectedAnnotationId, setSelectedPageId, updateCurrentAnnotations],
+  );
+
   const updateAnnotation = useCallback(
     (id: string, patch: Partial<Annotation>) => {
-      recordUndo();
       updateCurrentAnnotations((existing) =>
         existing.map((item) => (item.id === id ? ({ ...item, ...patch } as Annotation) : item)),
       );
     },
-    [recordUndo, updateCurrentAnnotations],
+    [updateCurrentAnnotations],
   );
 
   const deleteSelectedAnnotation = useCallback(() => {
@@ -617,7 +735,7 @@ export default function App() {
               <MainToolbar
                 fileName={fileName}
                 tool={tool}
-                setTool={setTool}
+                setTool={handleSelectTool}
                 undoCount={historyLength}
                 redoCount={redoHistoryLength}
                 undoEdit={undoEdit}
@@ -703,6 +821,8 @@ export default function App() {
                               onPenCommit={addPenAnnotation}
                               selectedAnnotationId={page.id === selectedPageId ? selectedAnnotationId : null}
                               onRenderError={handleRenderError}
+                              penThickness={penSettings.thickness}
+                              penColor={penSettings.color}
                             />
                           </section>
                         );
@@ -726,6 +846,18 @@ export default function App() {
               setInspectorOpen={setInspectorOpen}
               rightPanel={rightPanel}
               setRightPanel={setRightPanel}
+              tool={tool}
+              textSettings={textSettings}
+              setTextSettings={setTextSettings}
+              highlightSettings={highlightSettings}
+              setHighlightSettings={setHighlightSettings}
+              penSettings={penSettings}
+              setPenSettings={setPenSettings}
+              watermarkSettings={watermarkSettings}
+              setWatermarkSettings={setWatermarkSettings}
+              onApplyWatermark={handleApplyWatermarkFromInspector}
+              onDownloadWatermarkedPdf={handleDownloadWatermarkedPdfFromInspector}
+              isApplyingWatermark={isApplyingWatermark}
               selectedAnnotation={selectedAnnotation}
               annotationFont={annotationFont}
               currentPage={currentPage}
@@ -740,6 +872,18 @@ export default function App() {
               deletePage={deletePage}
               onDownloadPage={() => void downloadPdf(true)}
               onMergePdfs={() => mergeInputRef.current?.click()}
+              onWatermark={() => setActiveToolModal("watermark")}
+              onPageNumbers={() => setActiveToolModal("pageNumbers")}
+              onSplitPdf={() => setActiveToolModal("split")}
+              onPdfToImages={() => setActiveToolModal("pdfToImages")}
+              onImagesToPdf={() => setActiveToolModal("imagesToPdf")}
+              onSignPdf={() => setActiveToolModal("sign")}
+              onCropPdf={() => setActiveToolModal("crop")}
+              onComparePdf={() => setActiveToolModal("compare")}
+              onCompressPdf={() => setActiveToolModal("compress")}
+              onPdfToMarkdown={() => setActiveToolModal("pdfToMarkdown")}
+              onDocumentIntelligence={() => setActiveToolModal("docIntelligence")}
+              onScanToPdf={() => setActiveToolModal("scanToPdf")}
             />
           </div>
         )}
@@ -784,6 +928,108 @@ export default function App() {
           }}
           onSaveAndReplace={saveAndReplaceWithPending}
           onRemoveAndReplace={removeAndReplaceWithPending}
+        />
+      )}
+
+      {activeToolModal === "watermark" && sourceBytes && (
+        <WatermarkModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          totalPages={pages.length}
+          onClose={() => setActiveToolModal(null)}
+          onApplyToDocument={(bytes) => void handleApplyUpdatedPdf(bytes, "Watermark")}
+        />
+      )}
+
+      {activeToolModal === "pageNumbers" && sourceBytes && (
+        <PageNumbersModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          totalPages={pages.length}
+          onClose={() => setActiveToolModal(null)}
+          onApplyToDocument={(bytes) => void handleApplyUpdatedPdf(bytes, "Page numbers")}
+        />
+      )}
+
+      {activeToolModal === "split" && sourceBytes && (
+        <SplitPdfModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          totalPages={pages.length}
+          onClose={() => setActiveToolModal(null)}
+        />
+      )}
+
+      {activeToolModal === "pdfToImages" && sourceBytes && (
+        <PdfToImagesModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          totalPages={pages.length}
+          onClose={() => setActiveToolModal(null)}
+        />
+      )}
+
+      {activeToolModal === "imagesToPdf" && (
+        <ImagesToPdfModal
+          onClose={() => setActiveToolModal(null)}
+          onOpenGeneratedPdf={openFile}
+        />
+      )}
+
+      {activeToolModal === "sign" && currentPage && (
+        <SignPdfModal
+          onClose={() => setActiveToolModal(null)}
+          onPlaceSignature={handlePlaceSignature}
+        />
+      )}
+
+      {activeToolModal === "crop" && sourceBytes && (
+        <CropPdfModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          totalPages={pages.length}
+          onClose={() => setActiveToolModal(null)}
+          onApplyToDocument={(bytes) => void handleApplyUpdatedPdf(bytes, "Crop")}
+        />
+      )}
+
+      {activeToolModal === "compress" && sourceBytes && (
+        <CompressPdfModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          onClose={() => setActiveToolModal(null)}
+          onApplyToDocument={(bytes) => void handleApplyUpdatedPdf(bytes, "Compress")}
+        />
+      )}
+
+      {activeToolModal === "pdfToMarkdown" && sourceBytes && (
+        <PdfToMarkdownModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          onClose={() => setActiveToolModal(null)}
+        />
+      )}
+
+      {activeToolModal === "docIntelligence" && sourceBytes && (
+        <DocumentIntelligenceModal
+          sourceBytes={sourceBytes}
+          fileName={fileName}
+          onClose={() => setActiveToolModal(null)}
+        />
+      )}
+
+      {activeToolModal === "scanToPdf" && (
+        <ScanToPdfModal
+          onClose={() => setActiveToolModal(null)}
+          onOpenGeneratedPdf={openFile}
+        />
+      )}
+
+      {activeToolModal === "compare" && sourceBytes && (
+        <ComparePdfModal
+          docABytes={sourceBytes}
+          docAName={fileName}
+          onClose={() => setActiveToolModal(null)}
         />
       )}
     </div>

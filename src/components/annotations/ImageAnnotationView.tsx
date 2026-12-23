@@ -1,14 +1,13 @@
 import { memo } from "react";
 import { ResizeHandle } from "./ResizeHandle";
 import { cropImageStyle } from "../../lib/viewer-utils";
-import type { ImageAnnotation, ToolMode } from "../../types";
+import type { ImageAnnotation } from "../../types";
 import type { Point } from "../../lib/viewer-utils";
 import type { HighlightResizeHandle } from "../../lib/annotations";
 
 export interface ImageAnnotationViewProps {
   annotation: ImageAnnotation;
   pageId: string;
-  tool: ToolMode;
   isSelected: boolean;
   onSelect: (pageId: string, id: string) => void;
   onDragStart: (id: string, event: { pointerId: number; clientX: number; clientY: number; currentTarget: Element }) => void;

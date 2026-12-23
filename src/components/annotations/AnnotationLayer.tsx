@@ -7,12 +7,23 @@ import type { Annotation, ImageAnnotation, PenAnnotation, ToolMode } from "../..
 import type { Point, ResizeBounds } from "../../lib/viewer-utils";
 import type { HighlightResizeHandle } from "../../lib/annotations";
 
+function createDrawCursor(thickness: number = 3, zoom: number = 1, color: string = "#000000"): string {
+  const diameter = Math.max(4, Math.min(128, Math.round(thickness * zoom)));
+  const radius = diameter / 2;
+  const strokeColor = color || "#000000";
+  const circleRadius = Math.max(1, radius - 0.75);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${diameter}" height="${diameter}" viewBox="0 0 ${diameter} ${diameter}"><circle cx="${radius}" cy="${radius}" r="${circleRadius}" fill="rgba(0,0,0,0.12)" stroke="${strokeColor}" stroke-width="1.25"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${radius} ${radius}, crosshair`;
+}
+
 export interface AnnotationLayerProps {
   pageId: string;
   annotations: Annotation[];
   tool: ToolMode;
   zoom: number;
   overlayStyle?: { width: number; height: number };
+  penThickness?: number;
+  penColor?: string;
   selectedAnnotationId: string | null;
   movingTextId: string | null;
   editingTextId: string | null;
@@ -41,6 +52,8 @@ export const AnnotationLayer = memo(function AnnotationLayer({
   tool,
   zoom,
   overlayStyle,
+  penThickness = 3,
+  penColor = "#000000",
   selectedAnnotationId,
   movingTextId,
   editingTextId,
@@ -67,10 +80,15 @@ export const AnnotationLayer = memo(function AnnotationLayer({
   const backImages = annotations.filter(isBackImage) as ImageAnnotation[];
   const orderedAnnotations = [...backImages, ...annotations.filter((annotation) => !isBackImage(annotation))];
 
+  const drawCursor = tool === "draw" ? createDrawCursor(penThickness, zoom, penColor) : undefined;
+
   return (
     <div
       className={`annotation-layer tool-${tool}${movingTextId ? " move-text" : ""}`}
-      style={overlayStyle}
+      style={{
+        ...overlayStyle,
+        ...(drawCursor ? { cursor: drawCursor } : {}),
+      }}
       onClick={(event) => {
         const textAnnotationElement =
           event.target instanceof Element ? event.target.closest<HTMLElement>("[data-text-annotation-id]") : null;
@@ -159,7 +177,6 @@ export const AnnotationLayer = memo(function AnnotationLayer({
               key={annotation.id}
               annotation={annotation}
               pageId={pageId}
-              tool={tool}
               isSelected={isSelected}
               onSelect={onSelectAnnotation}
               onDragStart={(id, e) => beginAnnotationDrag(id, e)}
@@ -176,7 +193,6 @@ export const AnnotationLayer = memo(function AnnotationLayer({
               key={annotation.id}
               annotation={annotation}
               pageId={pageId}
-              tool={tool}
               isSelected={isSelected}
               onSelect={onSelectAnnotation}
               onDragStart={(id, e) => beginAnnotationDrag(id, e)}
@@ -249,8 +265,8 @@ export const AnnotationLayer = memo(function AnnotationLayer({
           <path
             d={penPreview.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
             fill="none"
-            stroke="var(--accent-pen, #4774f3)"
-            strokeWidth={3}
+            stroke={hexToRgba(penColor, 0.88)}
+            strokeWidth={penThickness}
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"

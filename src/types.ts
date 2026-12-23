@@ -1,5 +1,5 @@
 export type FontName = "Helvetica" | "TimesRoman" | "Courier";
-export type ToolMode = "select" | "text" | "highlight" | "draw";
+export type ToolMode = "select" | "text" | "highlight" | "draw" | "watermark";
 
 export interface PageItem {
   id: string;

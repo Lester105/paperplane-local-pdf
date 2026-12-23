@@ -191,19 +191,69 @@ export const AnnotationLayer = memo(function AnnotationLayer({
       })}
 
       {penAnnotations.length > 0 && (
-        <svg className="pen-layer" viewBox="0 0 100 100" preserveAspectRatio="none">
-          {penAnnotations.map((item) => (
-            <path
-              key={item.id}
-              d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
-              fill="none"
-              stroke={hexToRgba(item.color, item.opacity ?? 1)}
-              strokeWidth={item.thickness}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          ))}
+        <svg
+          className="pen-layer"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          style={{ pointerEvents: "none" }}
+        >
+          {penAnnotations.map((item) => {
+            const isSelected = item.id === selectedAnnotationId;
+            return (
+              <g
+                key={item.id}
+                className={`pen-annotation-group${isSelected ? " selected" : ""}`}
+                style={{
+                  pointerEvents: tool === "select" ? "stroke" : "none",
+                  cursor: tool === "select" ? "grab" : "default",
+                }}
+                onClick={(e) => {
+                  if (tool !== "select") return;
+                  e.stopPropagation();
+                  onSelectAnnotation(pageId, item.id);
+                }}
+                onPointerDown={(e) => {
+                  if (tool !== "select" || e.button !== 0) return;
+                  e.stopPropagation();
+                  beginAnnotationDrag(item.id, e);
+                }}
+              >
+                {/* Wider hit-target for selection and dragging */}
+                <path
+                  d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={Math.max(14, item.thickness + 10)}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+                {/* Selection halo */}
+                {isSelected && (
+                  <path
+                    d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
+                    fill="none"
+                    stroke="#4774f3"
+                    strokeWidth={item.thickness + 4}
+                    strokeOpacity={0.45}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                )}
+                {/* Visible stroke */}
+                <path
+                  d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
+                  fill="none"
+                  stroke={hexToRgba(item.color, item.opacity ?? 1)}
+                  strokeWidth={item.thickness}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            );
+          })}
         </svg>
       )}
 

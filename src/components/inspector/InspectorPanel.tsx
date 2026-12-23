@@ -258,7 +258,10 @@ export const InspectorPanel = memo(function InspectorPanel({
           ) : selectedAnnotation?.type === "pen" ? (
             <div className="property-section">
               <p className="selected-markup-info">
-                <PenLine size={16} /> Freehand drawing
+                <PenLine size={16} /> Drawing
+              </p>
+              <p className="resize-hint">
+                Click and drag to move the drawing on the page.
               </p>
               <ColorPickerDropdown
                 value={selectedAnnotation.color}
@@ -300,8 +303,12 @@ export const InspectorPanel = memo(function InspectorPanel({
                   updateAnnotation(selectedAnnotation.id, { thickness: Number(event.target.value) })
                 }
               />
-              <button className="delete-markup" onClick={deleteSelectedAnnotation}>
-                <Trash2 size={15} /> Remove drawing
+              <button
+                className="delete-markup"
+                title="Delete selected drawing (Delete)"
+                onClick={deleteSelectedAnnotation}
+              >
+                <Trash2 size={15} /> Delete drawing <kbd>Delete</kbd>
               </button>
             </div>
           ) : (

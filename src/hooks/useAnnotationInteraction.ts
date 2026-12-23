@@ -347,8 +347,10 @@ export function useAnnotationInteraction({
       recordUndo();
       updateCurrentAnnotations((existing) => [...existing, annotation], pageId);
       setSelectedPageId(pageId);
+      setSelectedAnnotationId(annotation.id);
+      setTool("select");
     },
-    [recordUndo, setSelectedPageId, updateCurrentAnnotations],
+    [recordUndo, setSelectedAnnotationId, setSelectedPageId, setTool, updateCurrentAnnotations],
   );
 
   const resetImageCrop = useCallback(

@@ -228,19 +228,6 @@ export const AnnotationLayer = memo(function AnnotationLayer({
                   strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
                 />
-                {/* Selection halo */}
-                {isSelected && (
-                  <path
-                    d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
-                    fill="none"
-                    stroke="#4774f3"
-                    strokeWidth={item.thickness + 4}
-                    strokeOpacity={0.45}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
                 {/* Visible stroke */}
                 <path
                   d={item.points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x * 100} ${p.y * 100}`).join(" ")}
